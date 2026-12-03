@@ -1,0 +1,17 @@
+# env & secrets
+.env
+*.pem
+
+# build outputs
+backend/target/
+frontend/.next/
+frontend/out/
+frontend/node_modules/
+
+# local dev database
+pgdata*/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store

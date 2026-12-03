@@ -1,0 +1,133 @@
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { api, getMe } from "@/lib/api";
+import { Alert, Button, Card, Field, Stepper } from "@/components/ui";
+
+const STEPS = [
+  { key: "BUSINESS_DETAILS", label: "Your business" },
+  { key: "LOGO", label: "Your logo" },
+  { key: "TEMPLATE", label: "Your look" },
+  { key: "EDIT", label: "Make it yours" },
+  { key: "ADDRESS", label: "Your address" },
+  { key: "PLAN", label: "Your plan" },
+];
+
+function stepIndex(current: string) {
+  const i = STEPS.findIndex((s) => s.key === current);
+  return i === -1 ? 0 : i;
+}
+
+export default function OnboardingPage() {
+  const router = useRouter();
+  const [current, setCurrent] = useState("BUSINESS_DETAILS");
+  const [saved, setSaved] = useState<Record<string, Record<string, string>>>({});
+  const [businessId, setBusinessId] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getMe().then((me) => {
+      setCurrent(me.onboarding.currentStep);
+      setBusinessId(me.businesses[0]?.id ?? null);
+    }).catch(() => router.push("/login"));
+    api<{ savedSteps: Record<string, Record<string, string>> }>("/api/v1/onboarding/state")
+      .then((s) => setSaved(s.savedSteps || {}))
+      .catch(() => {});
+  }, [router]);
+
+  async function saveBusinessDetails(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    const form = new FormData(e.currentTarget);
+    const payload = {
+      description: String(form.get("description")),
+      areaServed: String(form.get("areaServed")),
+      whatsappNumber: String(form.get("whatsappNumber")),
+    };
+    try {
+      if (businessId) {
+        await api(`/api/v1/businesses/${businessId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      }
+      const result = await api<{ currentStep: string }>(
+        "/api/v1/onboarding/step/business_details",
+        { method: "PUT", body: JSON.stringify(payload) },
+      );
+      setCurrent(result.currentStep);
+      setStatus("Saved. We'll keep everything safe while you're away.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    }
+  }
+
+  const step = stepIndex(current);
+
+  return (
+    <div className="container-narrow">
+      <Stepper current={step} steps={STEPS.map((s) => s.label)} />
+      {status ? <Alert kind="success">{status}</Alert> : null}
+      {error ? <Alert kind="error">{error}</Alert> : null}
+
+      {current === "BUSINESS_DETAILS" && (
+        <Card>
+          <h2>Tell us about your business</h2>
+          <p style={{ color: "var(--ink-soft)" }}>
+            The more we know, the better we can fill in your website for you. You can always change this later.
+          </p>
+          <form onSubmit={saveBusinessDetails}>
+            <Field
+              label="Describe what you do"
+              name="description"
+              id="description"
+              defaultValue={saved["business_details"]?.description || ""}
+              placeholder="e.g. Family salon — braids, cuts and treatments in Soweto"
+            />
+            <Field
+              label="Where do you work? (area)"
+              name="areaServed"
+              id="areaServed"
+              defaultValue={saved["business_details"]?.areaServed || ""}
+              placeholder="e.g. Soweto, Johannesburg"
+              help="Customers will see this on your website."
+            />
+            <Field
+              label="WhatsApp number for customers"
+              name="whatsappNumber"
+              id="whatsappNumber"
+              type="tel"
+              defaultValue={saved["business_details"]?.whatsappNumber || ""}
+              placeholder="072 123 4567"
+            />
+            <Button type="submit" className="btn-lg btn-block">
+              Save and continue
+            </Button>
+          </form>
+        </Card>
+      )}
+
+      {current !== "BUSINESS_DETAILS" && current !== "DONE" && (
+        <Card>
+          <h2>Next up: your logo and website look</h2>
+          <p>
+            The Brand Starter and website templates are built in the next phase. For now,
+            your answers are saved and your place is held.
+          </p>
+          <Button className="btn-secondary" onClick={() => router.push("/dashboard")}>
+            Back to my dashboard
+          </Button>
+        </Card>
+      )}
+
+      {current === "DONE" && (
+        <Card>
+          <h2>You&apos;re all set 🎉</h2>
+          <Button onClick={() => router.push("/dashboard")}>Go to my dashboard</Button>
+        </Card>
+      )}
+    </div>
+  );
+}
