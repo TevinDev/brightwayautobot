@@ -22,10 +22,30 @@ public class Website {
     private String status;
     private Integer publishedVersion;
     private Instant publishedAt;
+    private Instant suspendedAt;
+    private String suspendedReason;
     private Instant createdAt;
     private Instant updatedAt;
 
     protected Website() {
+    }
+
+    public boolean isSuspended() {
+        return suspendedAt != null;
+    }
+
+    public String getSuspendedReason() {
+        return suspendedReason;
+    }
+
+    public void suspend(String reason) {
+        this.suspendedAt = Instant.now();
+        this.suspendedReason = reason;
+    }
+
+    public void reinstate() {
+        this.suspendedAt = null;
+        this.suspendedReason = null;
     }
 
     public Website(UUID businessId, UUID templateVersionId, String subdomain) {

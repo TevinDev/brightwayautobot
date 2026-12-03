@@ -5,7 +5,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.MediaType;
@@ -14,34 +13,53 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import za.co.brightway.platform.shared.config.AppProperties;
 
 /**
- * In-memory sliding-window limiter for auth endpoints.
- * Phase 6 replaces this with a Redis-backed implementation; the interface stays.
+ * In-memory fixed-window limiter, per client address and path.
+ * Covers sign-in and account endpoints, and public write endpoints (visit beacon, enquiries).
+ * A shared (Redis) implementation is needed once more than one backend instance runs.
  */
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    private final int limit;
+    private static final long WINDOW_MS = 60_000;
+    private static final int CLEANUP_THRESHOLD = 10_000;
+
+    private final int authLimit;
+    private final int publicLimit;
     private final Map<String, Window> windows = new ConcurrentHashMap<>();
 
     public RateLimitFilter(AppProperties props) {
-        this.limit = props.rateLimit() != null ? props.rateLimit().authPerMinute() : 10;
+        this.authLimit = props.rateLimit() != null ? props.rateLimit().authPerMinute() : 10;
+        this.publicLimit = props.rateLimit() != null ? props.rateLimit().publicPerMinute() : 60;
     }
 
     record Window(long windowStart, int count) {
     }
 
+    /** Requests per minute for this request, or -1 when it is not limited. */
+    private int limitFor(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri.startsWith("/api/v1/auth/")) {
+            return authLimit;
+        }
+        boolean publicWrite = "POST".equals(request.getMethod()) && uri.startsWith("/api/v1/public/");
+        return publicWrite ? publicLimit : -1;
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith("/api/v1/auth/");
+        return limitFor(request) < 0;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
-        String key = clientKey(request);
+        int limit = limitFor(request);
         long now = System.currentTimeMillis();
-        Window w = windows.compute(key, (k, existing) -> {
-            if (existing == null || now - existing.windowStart >= 60_000) {
+        if (windows.size() > CLEANUP_THRESHOLD) {
+            windows.entrySet().removeIf(e -> now - e.getValue().windowStart >= WINDOW_MS);
+        }
+        Window w = windows.compute(clientKey(request), (k, existing) -> {
+            if (existing == null || now - existing.windowStart >= WINDOW_MS) {
                 return new Window(now, 1);
             }
             return new Window(existing.windowStart, existing.count + 1);
@@ -60,6 +78,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String ip = request.getHeader("X-Forwarded-For");
         if (ip == null || ip.isBlank()) {
             ip = request.getRemoteAddr();
+        } else {
+            ip = ip.split(",")[0].trim();
         }
         return request.getRequestURI() + "|" + (ip == null ? "unknown" : ip);
     }

@@ -270,6 +270,7 @@ export type SiteView = {
   publishedVersion?: number | null;
   publishedAt?: string | null;
   hasUnpublishedChanges?: boolean;
+  suspended?: boolean;
 };
 
 export type TemplateInfo = { code: string; name: string; categories: string[] };
@@ -395,4 +396,70 @@ export async function fetchAssetObjectUrl(businessId: string, assetId: string): 
   });
   if (!res.ok) return null;
   return URL.createObjectURL(await res.blob());
+}
+
+// ---- publishing: domains and visitor numbers ----
+
+export type DomainRecord = { purpose: string; type: string; name: string; value: string };
+
+export type DomainView = {
+  id: string;
+  domain: string;
+  origin: "CONNECTED" | "PURCHASED";
+  status: "PENDING_VERIFICATION" | "ACTIVE" | "FAILED";
+  statusLabel: string;
+  message?: string | null;
+  lastCheckedAt?: string | null;
+  expiresAt?: string | null;
+  registrantName?: string | null;
+  registrantEmail?: string | null;
+  records?: DomainRecord[];
+  note?: string;
+};
+
+export type Analytics = {
+  days: number;
+  hasData: boolean;
+  totalViews: number;
+  daily: { day: string; views: number }[];
+  topPages: { path: string; views: number }[];
+};
+
+export async function listDomains(businessId: string) {
+  return api<{ testMode: boolean; items: DomainView[] }>(`/api/v1/businesses/${businessId}/domains`);
+}
+
+export async function searchDomain(businessId: string, name: string) {
+  return api<{ domain: string; available: boolean; priceCents: number; currency: string; testMode: boolean }>(
+    `/api/v1/businesses/${businessId}/domains/search?name=${encodeURIComponent(name)}`,
+  );
+}
+
+export async function connectDomain(businessId: string, domain: string) {
+  return api<DomainView>(`/api/v1/businesses/${businessId}/domains/connect`, {
+    method: "POST",
+    body: JSON.stringify({ domain }),
+  });
+}
+
+export async function buyDomain(
+  businessId: string,
+  input: { domain: string; registrantName: string; registrantEmail: string; acceptTerms: boolean },
+) {
+  return api<DomainView>(`/api/v1/businesses/${businessId}/domains/buy`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function verifyDomain(businessId: string, domainId: string) {
+  return api<DomainView>(`/api/v1/businesses/${businessId}/domains/${domainId}/verify`, { method: "POST" });
+}
+
+export async function removeDomain(businessId: string, domainId: string) {
+  return api<{ removed: boolean }>(`/api/v1/businesses/${businessId}/domains/${domainId}`, { method: "DELETE" });
+}
+
+export async function getAnalytics(businessId: string, days = 30) {
+  return api<Analytics>(`/api/v1/businesses/${businessId}/analytics?days=${days}`);
 }

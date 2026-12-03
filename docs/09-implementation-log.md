@@ -100,3 +100,40 @@
 **Bugs found and fixed during the phase**
 - Test generics errors in the new tests (raw `Map` and wildcard types).
 - Root layout wrapped customer websites in the Brightway header; fixed with route groups.
+
+## Phase 5: Publishing (complete)
+
+**Built**
+- Flyway V4: `domains`, `domain_transactions`, `domain_renewals`, `website_analytics`, and suspension columns on `websites`.
+- Host routing: `{address}.brightwaydigital.co.za` and connected custom domains (plus the `www.` variant) reach the right website through a Next.js middleware that asks the backend `GET /api/v1/public/hosts/resolve`. Customer hosts only ever render their own site, never the dashboard.
+- Connect a domain the customer already owns: ownership is proved with a TXT record (`_brightway-verify.{domain}` = `brightway-verify={token}`) checked with a real DNS lookup (`DnsTxtVerifier`, JNDI). The customer gets plain-language steps with copy buttons. Unverified domains are not routed. After 7 unverified days the status becomes "couldn't connect it yet" and the customer can retry.
+- Buy a domain through `RegistrarPort`. Only a **mock registrar** exists. It is labelled: startup warning, `testMode: true` in the API, and a "Test mode" banner in the UI. The customer must supply the registrant name and email and confirm the address is registered in their name, so they remain the legal registrant. A renewal row with the cost is recorded.
+- Secure connections: `GET /api/v1/internal/tls-allowed?domain=` answers yes only for connected custom domains and existing platform addresses. `deploy/Caddyfile` uses it for on-demand certificates and uses a wildcard certificate for platform addresses.
+- Suspension: suspended sites answer 503 `SITE_SUSPENDED` and show a holding page; publishing is blocked; reinstating restores the previous state. Admin entry points exist in `SiteService`; the admin portal arrives in Phase 6.
+- Visitor numbers: page views per day and page, no visitor identifiers, bots and Do Not Track skipped. The dashboard shows numbers only when real rows exist, otherwise an empty state.
+- Rate limiting now also covers public POST endpoints (60 per minute per address and path) and cleans up its own memory.
+- Dashboard shows website status, address, connected domain and visitors.
+
+**Verification**
+- `mvn verify`: 55 tests pass (37 unit including ArchUnit and domain-name rules, 18 integration including the new `PublishingFlowIT`).
+- `PublishingFlowIT` covers: connect, wrong and right DNS values, routing and certificate checks before and after verification, `www.` variant, duplicate and cross-tenant refusal, removal freeing the name, purchase rules (terms, name, email, taken names), platform address resolution (reserved words, nested labels), suspension and reinstatement, and analytics (bots ignored, path sanitised, cross-tenant 404).
+- `scripts/smoke-phase5.sh`: 19 of 19 checks pass against the running stack using `Host:` headers (host routing, purchased domain routing, TLS check, pending verification, visit counting). `scripts/smoke-phase4.sh` still passes.
+- `next build` passes.
+
+**Not verified**
+- **Real DNS verification** was not run against real domains. Tests stub the DNS lookup; the JNDI lookup itself is untested against live records.
+- **`deploy/Caddyfile`** has not been run (no Caddy or Docker here). Certificates, the wildcard DNS challenge and on-demand issuing need a staging test.
+- **Browser behaviour** of the domain page and the visit beacon was not tested in a real browser.
+
+**Decisions**
+- ADR-17: Suspension is separate columns, not a status, so reinstating returns the site to exactly its earlier state.
+- ADR-18: Verification proves ownership only. Whether the domain's routing record (CNAME) points to us is not yet checked, so a verified domain can still show nothing until the customer adds it.
+- ADR-19: The visit counter is relayed through a same-origin Next.js route so it works on any customer host without CORS.
+- ADR-20: Page views only. "Visits" would need a cookie or fingerprint; we chose not to collect either.
+
+**Known limitations carried forward**
+- Mock registrar only; real domain sales need a reseller adapter and Phase 6 payment before the purchase is charged. Today no money moves.
+- Custom domains are not yet limited to the Business plan (plans arrive in Phase 6).
+- Domain renewals are recorded but nothing renews or reminds yet.
+- `X-Forwarded-For` is trusted for rate limiting. This must be restricted to the trusted proxy before launch (Phase 7 hardening list).
+- The rate limiter is in memory and per instance.

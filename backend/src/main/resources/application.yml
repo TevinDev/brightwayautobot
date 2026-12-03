@@ -36,6 +36,13 @@ brightway:
     base-url: ${APP_BASE_URL:http://localhost:3000}
   rate-limit:
     auth-per-minute: 10
+    public-per-minute: 60
+  publishing:
+    base-domain: ${PLATFORM_BASE_DOMAIN:brightwaydigital.co.za}
+    cname-target: ${CNAME_TARGET:sites.brightwaydigital.co.za}
+  registrar:
+    # "mock" is the only provider implemented. A real reseller adapter implements RegistrarPort.
+    provider: ${REGISTRAR_PROVIDER:mock}
 
 springdoc:
   swagger-ui:

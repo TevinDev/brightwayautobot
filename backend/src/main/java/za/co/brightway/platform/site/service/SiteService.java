@@ -250,6 +250,10 @@ public class SiteService {
     public Map<String, Object> publish(UUID businessId) {
         Business business = tenantAccess.requireBusiness(businessId, true);
         Website website = requireWebsite(businessId);
+        if (website.isSuspended()) {
+            throw ApiException.conflict("SITE_SUSPENDED",
+                    "Your website is paused. Please contact us on WhatsApp and we will help.");
+        }
         int next = publishedVersions.findFirstByWebsiteIdOrderByVersionDesc(website.getId())
                 .map(v -> v.getVersion() + 1)
                 .orElse(1);
@@ -301,8 +305,28 @@ public class SiteService {
         Optional<Website> site = SubdomainPolicy.isValid(subdomain)
                 ? websites.findBySubdomain(subdomain)
                 : Optional.empty();
-        return site.filter(w -> Website.PUBLISHED.equals(w.getStatus()))
+        Website found = site.filter(w -> Website.PUBLISHED.equals(w.getStatus()))
                 .orElseThrow(() -> ApiException.notFound("We couldn't find that website."));
+        if (found.isSuspended()) {
+            throw new ApiException(503, "SITE_SUSPENDED", "This website is temporarily unavailable.");
+        }
+        return found;
+    }
+
+    // ---- administrator operations (callers must already be authorised as staff) ----
+
+    @Transactional
+    public void suspendForAdmin(UUID businessId, String reason) {
+        Website website = requireWebsite(businessId);
+        website.suspend(reason);
+        websites.save(website);
+    }
+
+    @Transactional
+    public void reinstateForAdmin(UUID businessId) {
+        Website website = requireWebsite(businessId);
+        website.reinstate();
+        websites.save(website);
     }
 
     private Map<String, Object> snapshot(Website website) {
@@ -376,6 +400,7 @@ public class SiteService {
         m.put("assetIds", new ArrayList<>(assetIds));
         if (!publicOnly) {
             m.put("status", website.getStatus());
+            m.put("suspended", website.isSuspended());
             m.put("publishedVersion", website.getPublishedVersion());
             m.put("publishedAt", website.getPublishedAt() == null ? null : website.getPublishedAt().toString());
             m.put("hasUnpublishedChanges", hasUnpublishedChanges(business, website));

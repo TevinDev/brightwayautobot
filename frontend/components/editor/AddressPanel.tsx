@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { checkAddress, setAddress } from "@/lib/api";
 import { Alert, Button } from "@/components/ui";
 
@@ -70,6 +71,9 @@ export default function AddressPanel({
       <Button type="button" onClick={save} disabled={busy || value === current || (result !== null && !result.available)}>
         {busy ? "Saving…" : "Save this address"}
       </Button>
+      <p style={{ marginTop: 20 }}>
+        Want your own address, like <strong>mybusiness.co.za</strong>? <Link href="/domain">Connect or get one here</Link>.
+      </p>
     </div>
   );
 }

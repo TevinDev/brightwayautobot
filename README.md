@@ -45,6 +45,7 @@ Integration tests run against `brightway_it` on the local cluster.
 - **Phase 2 (Foundation): complete** — auth, tenancy isolation, onboarding, business profiles
 - **Phase 3 (Brand Starter): complete** - logo templates, palettes, fonts, PNG/SVG download, versioning
 - **Phase 4 (Website engine): complete** - six templates, guided editor with autosave, publish snapshots, live site at `/site/{address}`
-- Phase 5 (Publishing: subdomain routing, custom domains, SSL): next
+- **Phase 5 (Publishing): complete** - host routing, custom domains with DNS ownership check, mock registrar (test mode), TLS gate and Caddy config (untested), suspension, visitor numbers
+- Phase 6 (Commercial: plans, payments, support, admin): next
 
 Smoke test against a running stack: `scripts/smoke-phase4.sh` (backend started with `REQUIRE_EMAIL_VERIFICATION=false`).
