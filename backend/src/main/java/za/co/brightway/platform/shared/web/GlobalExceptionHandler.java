@@ -2,6 +2,7 @@ package za.co.brightway.platform.shared.web;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -34,6 +35,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleUnexpected(Exception ex) {
+        LoggerFactory.getLogger("UnexpectedError").error("Unhandled exception", ex);
         return ResponseEntity.status(500)
                 .body(new ApiError("INTERNAL_ERROR", "Something went wrong on our side. Please try again.", null));
     }

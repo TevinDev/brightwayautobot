@@ -62,4 +62,16 @@ class ModuleBoundaryTest {
                     .check(classes);
         }
     }
+
+    @Test
+    void brandingMayOnlyDependOnSharedAndTenancy() {
+        List<String> forbidden = List.of("..platform.identity..", "..platform.onboarding..",
+                "..platform.site..", "..platform.publishing..", "..platform.billing..",
+                "..platform.admin..");
+        for (String pkg : forbidden) {
+            noClasses().that().resideInAPackage("..platform.branding..")
+                    .should().dependOnClassesThat().resideInAPackage(pkg)
+                    .check(classes);
+        }
+    }
 }

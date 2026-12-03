@@ -109,7 +109,24 @@ export default function OnboardingPage() {
         </Card>
       )}
 
-      {current !== "BUSINESS_DETAILS" && current !== "DONE" && (
+      {current === "LOGO" && (
+        <Card>
+          <h2>Your logo</h2>
+          <p style={{ color: "var(--ink-soft)" }}>
+            A professional logo builds trust instantly. Choose one of the options below.
+          </p>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            <Button className="btn-lg" onClick={() => router.push("/brand")}>
+              Create my logo
+            </Button>
+            <Button variant="secondary" className="btn-lg" onClick={() => router.push("/brand")}>
+              I already have one
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {current !== "BUSINESS_DETAILS" && current !== "LOGO" && current !== "DONE" && (
         <Card>
           <h2>Next up: your logo and website look</h2>
           <p>
