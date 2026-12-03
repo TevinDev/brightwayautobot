@@ -8,6 +8,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
+import za.co.brightway.platform.shared.error.ApiException;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -118,13 +119,39 @@ public class Business {
 
     public void updateProfile(String description, String whatsappNumber, String phoneNumber,
                               String email, String areaServed, Map<String, Object> openingHours) {
-        this.description = description;
-        this.whatsappNumber = whatsappNumber;
-        this.phoneNumber = phoneNumber;
-        this.email = email;
-        this.areaServed = areaServed;
-        if (openingHours != null) {
-            this.openingHours = openingHours;
+        // null = leave unchanged; blank = clear the field
+        if (description != null) {
+            this.description = blankToNull(description);
         }
+        if (whatsappNumber != null) {
+            this.whatsappNumber = blankToNull(whatsappNumber);
+        }
+        if (phoneNumber != null) {
+            this.phoneNumber = blankToNull(phoneNumber);
+        }
+        if (email != null) {
+            this.email = blankToNull(email);
+        }
+        if (areaServed != null) {
+            this.areaServed = blankToNull(areaServed);
+        }
+        if (openingHours != null) {
+            this.openingHours = openingHours.isEmpty() ? null : openingHours;
+        }
+    }
+
+    public void rename(String newName) {
+        if (newName == null || newName.isBlank() || newName.trim().length() > 120) {
+            throw ApiException.badRequest("INVALID_NAME", "Please enter a business name of up to 120 characters.");
+        }
+        this.name = newName.trim();
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    private static String blankToNull(String value) {
+        return value.isBlank() ? null : value.trim();
     }
 }

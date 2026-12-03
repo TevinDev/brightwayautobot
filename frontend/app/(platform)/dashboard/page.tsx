@@ -63,6 +63,15 @@ export default function DashboardPage() {
       </div>
 
       <div className="card">
+        <h3>My website</h3>
+        <p>Change your words, pictures and details, then publish.</p>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Button onClick={() => router.push("/website")}>Edit my website</Button>
+          <Button variant="secondary" onClick={() => router.push("/brand")}>My logo and colours</Button>
+        </div>
+      </div>
+
+      <div className="card">
         <h3>Need help?</h3>
         <p>Our team is on WhatsApp whenever you get stuck — no question is too small.</p>
         <a className="btn btn-secondary" href="https://wa.me/27000000000" style={{ textDecoration: "none" }}>

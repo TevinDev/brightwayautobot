@@ -235,3 +235,164 @@ export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return "Something went wrong. Please try again.";
 }
+
+// ---- website engine ----
+
+export type SectionView = {
+  id: string;
+  type: string;
+  visible: boolean;
+  content: Record<string, unknown>;
+  updatedAt: string;
+};
+
+export type SiteView = {
+  subdomain: string;
+  template: { code: string; name: string };
+  business: {
+    name: string;
+    description?: string | null;
+    category: string;
+    phone?: string | null;
+    whatsapp?: string | null;
+    email?: string | null;
+    areaServed?: string | null;
+    openingHours?: Record<string, string> | null;
+  };
+  brand?: {
+    palette?: { primary: string; secondary: string; accent: string; ink: string; background: string };
+    fonts?: { heading: string; body: string };
+    logoAssetId?: string;
+  } | null;
+  pages: { path: string; title: string; sections: SectionView[] }[];
+  assetIds: string[];
+  status?: "DRAFT" | "PUBLISHED";
+  publishedVersion?: number | null;
+  publishedAt?: string | null;
+  hasUnpublishedChanges?: boolean;
+};
+
+export type TemplateInfo = { code: string; name: string; categories: string[] };
+
+export type BusinessDetails = {
+  id: string;
+  name: string;
+  category: string;
+  description?: string | null;
+  whatsappNumber?: string | null;
+  phoneNumber?: string | null;
+  email?: string | null;
+  areaServed?: string | null;
+  openingHours?: Record<string, string> | null;
+};
+
+export const API_BASE = API;
+
+export function publicImageUrl(subdomain: string, assetId: string) {
+  return `${API}/api/v1/public/sites/${subdomain}/images/${assetId}`;
+}
+
+export async function listTemplates() {
+  return api<TemplateInfo[]>("/api/v1/templates");
+}
+
+/** Resolves to null when the business has no website yet. */
+export async function getWebsite(businessId: string): Promise<SiteView | null> {
+  try {
+    return await api<SiteView>(`/api/v1/businesses/${businessId}/website`);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+export async function createWebsite(businessId: string, templateCode: string) {
+  return api<SiteView>(`/api/v1/businesses/${businessId}/website`, {
+    method: "POST",
+    body: JSON.stringify({ templateCode }),
+  });
+}
+
+export async function saveSection(
+  businessId: string,
+  sectionId: string,
+  update: { content?: Record<string, unknown>; visible?: boolean },
+) {
+  return api<SectionView>(`/api/v1/businesses/${businessId}/website/sections/${sectionId}`, {
+    method: "PUT",
+    body: JSON.stringify(update),
+  });
+}
+
+export async function moveSection(businessId: string, sectionId: string, direction: "UP" | "DOWN") {
+  return api<SiteView>(`/api/v1/businesses/${businessId}/website/sections/${sectionId}/move`, {
+    method: "POST",
+    body: JSON.stringify({ direction }),
+  });
+}
+
+export async function checkAddress(businessId: string, name: string) {
+  return api<{ available: boolean; reason?: string | null; suggestion?: string | null }>(
+    `/api/v1/businesses/${businessId}/website/address/check?name=${encodeURIComponent(name)}`,
+  );
+}
+
+export async function setAddress(businessId: string, subdomain: string) {
+  return api<SiteView>(`/api/v1/businesses/${businessId}/website/address`, {
+    method: "PUT",
+    body: JSON.stringify({ subdomain }),
+  });
+}
+
+export async function publishWebsite(businessId: string) {
+  return api<{ status: string; publishedVersion: number; subdomain: string }>(
+    `/api/v1/businesses/${businessId}/website/publish`,
+    { method: "POST" },
+  );
+}
+
+export async function unpublishWebsite(businessId: string) {
+  return api<SiteView>(`/api/v1/businesses/${businessId}/website/unpublish`, { method: "POST" });
+}
+
+export async function getBusinessDetails(businessId: string) {
+  return api<BusinessDetails>(`/api/v1/businesses/${businessId}`);
+}
+
+export async function saveBusinessDetails(businessId: string, details: Record<string, unknown>) {
+  return api<BusinessDetails>(`/api/v1/businesses/${businessId}`, {
+    method: "PUT",
+    body: JSON.stringify(details),
+  });
+}
+
+export async function uploadWebsiteImage(businessId: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API}/api/v1/businesses/${businessId}/assets`, {
+    method: "POST",
+    credentials: "include",
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    body: form,
+  });
+  if (!res.ok) {
+    let body: { message?: string } = {};
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    throw new ApiError(res.status, "ERROR", body.message || "We couldn't upload that picture.");
+  }
+  return (await res.json()) as { assetId: string };
+}
+
+/** Signed-in picture fetch (the browser cannot send the token from an img tag). */
+export async function fetchAssetObjectUrl(businessId: string, assetId: string): Promise<string | null> {
+  const res = await fetch(`${API}/api/v1/businesses/${businessId}/assets/${assetId}`, {
+    credentials: "include",
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+  });
+  if (!res.ok) return null;
+  return URL.createObjectURL(await res.blob());
+}

@@ -1,7 +1,6 @@
 package za.co.brightway.platform.tenancy.web;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import za.co.brightway.platform.shared.error.ApiException;
 import za.co.brightway.platform.tenancy.domain.Business;
 import za.co.brightway.platform.tenancy.service.TenantAccess;
 
@@ -19,15 +19,14 @@ import za.co.brightway.platform.tenancy.service.TenantAccess;
 public class BusinessController {
 
     private final TenantAccess tenantAccess;
-    private final za.co.brightway.platform.tenancy.repo.BusinessRepository businessRepository;
 
-    public BusinessController(TenantAccess tenantAccess,
-                              za.co.brightway.platform.tenancy.repo.BusinessRepository businessRepository) {
+    public BusinessController(TenantAccess tenantAccess) {
         this.tenantAccess = tenantAccess;
-        this.businessRepository = businessRepository;
     }
 
+    /** Partial update: null fields are left unchanged; blank strings clear a field. */
     public record UpdateBusinessRequest(
+            String name,
             String description,
             String whatsappNumber,
             String phoneNumber,
@@ -52,11 +51,35 @@ public class BusinessController {
     @PutMapping("/api/v1/businesses/{id}")
     public ResponseEntity<Map<String, Object>> updateBusiness(@PathVariable UUID id,
                                                               @Valid @RequestBody UpdateBusinessRequest request) {
+        validate(request);
         Business business = tenantAccess.requireBusiness(id, true);
+        if (request.name() != null) {
+            business.rename(request.name());
+        }
         business.updateProfile(request.description(), request.whatsappNumber(), request.phoneNumber(),
                 request.email(), request.areaServed(), request.openingHours());
-        businessRepository.save(business);
+        tenantAccess.save(business);
         return ResponseEntity.ok(detail(business));
+    }
+
+    private void validate(UpdateBusinessRequest request) {
+        if (request.description() != null && request.description().length() > 2000) {
+            throw ApiException.badRequest("TOO_LONG", "Your description can be up to 2000 characters.");
+        }
+        if (request.areaServed() != null && request.areaServed().length() > 160) {
+            throw ApiException.badRequest("TOO_LONG", "Your area can be up to 160 characters.");
+        }
+        Map<String, Object> hours = request.openingHours();
+        if (hours != null) {
+            if (hours.size() > 14) {
+                throw ApiException.badRequest("TOO_MANY", "Please keep opening hours to 14 lines or fewer.");
+            }
+            for (Map.Entry<String, Object> e : hours.entrySet()) {
+                if (e.getKey().length() > 40 || !(e.getValue() instanceof String value) || value.length() > 80) {
+                    throw ApiException.badRequest("INVALID_HOURS", "Please check your opening hours.");
+                }
+            }
+        }
     }
 
     private Map<String, Object> summary(Business b) {

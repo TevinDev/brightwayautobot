@@ -126,13 +126,23 @@ export default function OnboardingPage() {
         </Card>
       )}
 
-      {current !== "BUSINESS_DETAILS" && current !== "LOGO" && current !== "DONE" && (
+      {(current === "TEMPLATE" || current === "EDIT" || current === "ADDRESS") && (
         <Card>
-          <h2>Next up: your logo and website look</h2>
+          <h2>Build your website</h2>
           <p>
-            The Brand Starter and website templates are built in the next phase. For now,
-            your answers are saved and your place is held.
+            Pick a look, change the words and pictures, choose your website address and publish.
+            Everything saves by itself.
           </p>
+          <Button className="btn-lg" onClick={() => router.push("/website")}>
+            Open my website
+          </Button>
+        </Card>
+      )}
+
+      {current === "PLAN" && (
+        <Card>
+          <h2>Choose your plan</h2>
+          <p>Plans and payments are being added soon. Your website is saved and ready.</p>
           <Button className="btn-secondary" onClick={() => router.push("/dashboard")}>
             Back to my dashboard
           </Button>

@@ -132,3 +132,50 @@ a { color: var(--brand); }
   padding: 16px; margin: 12px 0 20px;
 }
 .logo-preview svg { width: 100%; height: auto; }
+
+/* generated websites (shared by editor preview and live site) */
+.ws { background: var(--ws-bg); color: var(--ws-ink); font-family: var(--ws-body); line-height: 1.6; min-height: 100%; }
+.ws h1, .ws h2, .ws h3, .ws .ws-brand { font-family: var(--ws-heading); }
+.ws-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px; background: #fff; border-bottom: 1px solid rgba(0,0,0,.08); }
+.ws-brand { font-weight: 800; font-size: 1.2rem; color: var(--ws-primary); }
+.ws-logo { max-height: 44px; width: auto; max-width: 60%; }
+.ws-hero { background: linear-gradient(135deg, var(--ws-primary), var(--ws-secondary)); background-size: cover; background-position: center; color: #fff; text-align: center; padding: 64px 20px; }
+.ws-hero h1 { font-size: clamp(1.8rem, 6vw, 3rem); margin: 0 0 12px; line-height: 1.15; }
+.ws-hero p { max-width: 620px; margin: 0 auto 24px; font-size: 1.1rem; opacity: .95; }
+.ws-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 26px; border-radius: 999px; background: var(--ws-accent); color: var(--ws-ink); font-weight: 700; text-decoration: none; }
+.ws-btn-small { min-height: 40px; padding: 0 16px; font-size: .9rem; }
+.ws-section { max-width: 900px; margin: 0 auto; padding: 40px 20px; }
+.ws-section h2 { font-size: 1.6rem; margin: 0 0 16px; color: var(--ws-primary); }
+.ws-prose { white-space: pre-line; max-width: 70ch; }
+.ws-muted { color: rgba(0,0,0,.5); font-style: italic; }
+.ws-cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.ws-card { background: #fff; border-radius: 14px; padding: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.08); border-top: 4px solid var(--ws-accent); }
+.ws-card h3 { margin: 0 0 6px; }
+.ws-card p { margin: 0 0 8px; }
+.ws-gallery { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.ws-gallery img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+.ws-hours { border-collapse: collapse; }
+.ws-hours th { text-align: left; padding: 6px 24px 6px 0; font-weight: 600; }
+.ws-contact { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.ws-contact a { color: var(--ws-primary); font-weight: 600; }
+.ws-cta { text-align: center; background: rgba(0,0,0,.03); max-width: none; }
+.ws-footer { text-align: center; padding: 24px 20px; font-size: .85rem; opacity: .65; }
+
+/* guided editor */
+.editor-layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); align-items: start; }
+@media (max-width: 960px) { .editor-layout { grid-template-columns: 1fr; } }
+.preview-frame { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #fff; max-height: 80vh; overflow-y: auto; margin: 0 auto; }
+.preview-frame.mobile { max-width: 390px; }
+.section-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.section-row .grow { flex: 1; min-width: 120px; font-weight: 600; }
+.section-row .muted { color: var(--ink-soft); font-weight: 400; font-size: .85rem; }
+.save-pill { font-size: .85rem; padding: 4px 12px; border-radius: 999px; background: var(--brand-light); color: var(--brand-dark); }
+.save-pill.error { background: #fdeceb; color: var(--error); }
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.tab { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 8px 16px; min-height: 44px; cursor: pointer; font-weight: 600; }
+.tab.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+textarea.field-input { min-height: 120px; resize: vertical; font-family: inherit; }
+.thumb-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.thumb { position: relative; width: 84px; height: 84px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.thumb button { position: absolute; top: 2px; right: 2px; border: 0; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; background: rgba(0,0,0,.65); color: #fff; }

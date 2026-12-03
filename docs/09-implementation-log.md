@@ -62,3 +62,41 @@
 - New brand profile pre-snapshotted before its row existed (FK violation).
 - Upload-only brands failed on NOT NULL palette/font; new profiles now start from category defaults.
 - Relative storage root failed its own path-traversal check.
+
+## Phase 4: Website engine (complete)
+
+**Built**
+- Flyway V3: `templates`, `template_versions`, `websites`, `website_pages`, `page_sections`, `website_published_versions`, plus the six seeded templates (service business, salon and beauty, restaurant, retail and clothing, professional services, startup and corporate). Each template is a versioned list of sections.
+- Eight reusable section types: hero, about, services/menu, gallery, hours, location, contact, WhatsApp button. Hours, location and contact read from the business profile so facts are entered once.
+- `SectionContentValidator` whitelists fields per section type, caps lengths and item counts, strips control characters and checks that every picture belongs to the same business. Text is stored as plain text and escaped by React when rendered.
+- Draft and publish are separate. Publishing writes an immutable snapshot; the public API reads only snapshots. Edits after publishing do not reach the live site until the next publish.
+- Website addresses: generated from the business name, unique, reserved words blocked, availability check with a suggestion, change of address.
+- Picture upload: type detected from file signature (PNG, JPG, WEBP), 5MB limit. Public pictures are served only if the published snapshot references them.
+- Business profile update is now partial (null keeps a value, blank clears it) and accepts a new business name.
+- Frontend: shared `SiteRenderer` used by both the editor preview and the live site, guided editor at `/website` (plain-language tabs, autosave after 1.2s, local backup and recovery of unsaved edits, phone/computer preview, publish confirmation), live site at `/site/{address}`.
+- Platform pages moved into a `(platform)` route group so customer websites render without the Brightway header and footer.
+
+**Verification**
+- `mvn verify`: 44 tests pass (32 unit including ArchUnit and validator tests, 12 integration including the new `SiteFlowIT`).
+- `SiteFlowIT` covers the draft to publish lifecycle, edits not leaking before publish, unpublish, picture ownership and public visibility, address uniqueness and reserved words, and cross-tenant 404 on every write route.
+- `scripts/smoke-phase4.sh`: 15 of 15 checks pass against the running backend and frontend (create site, edit, draft hidden, publish, live page content, no platform header on customer site).
+- `next build` passes.
+
+**Not verified:** the editor page (`/website`) was not driven in a real browser. Only the route shell was checked. Autosave timing, recovery from local storage, picture upload from the browser and the publish dialog are untested end to end. Playwright coverage is needed before launch.
+
+**Decisions**
+- ADR-14: Public pages and public API read snapshots only; the draft is never exposed.
+- ADR-15: The public site is a Next.js server route (`/site/{address}`) sharing one renderer with the editor preview, so preview and live match.
+- ADR-16: Autosave covers section content. The "My details" and address tabs use an explicit save button.
+
+**Known limitations carried forward**
+- Customer websites are reachable at `/site/{address}`. Hostname routing for `{address}.brightwaydigital.co.za`, custom domains and SSL are Phase 5. The publish dialog already names the future address.
+- Opening hours live in a JSON column that does not keep key order, so hours are sorted by weekday name for display. Unusual labels sort alphabetically after the weekdays.
+- Brand fonts are named in CSS but not loaded as web fonts, so visitors see the fallback font stack.
+- Publishing is not yet gated by a paid plan (Phase 6).
+- Contact form enquiries, SEO settings, rollback to an earlier published version, and template upgrades are not built yet.
+- The six templates differ in section mix and order only. They share one visual style, so a designer pass (risk R-2) is still needed.
+
+**Bugs found and fixed during the phase**
+- Test generics errors in the new tests (raw `Map` and wildcard types).
+- Root layout wrapped customer websites in the Brightway header; fixed with route groups.

@@ -15,6 +15,10 @@ spring:
     enabled: true
   jackson:
     default-property-inclusion: non_null
+  servlet:
+    multipart:
+      max-file-size: 6MB
+      max-request-size: 6MB
 
 server:
   port: 8080
@@ -24,6 +28,8 @@ brightway:
     jwt-secret: ${JWT_SECRET:change-me-in-env-32-bytes-minimum!!}
     access-token-minutes: 15
     refresh-token-days: 7
+    # Set REQUIRE_EMAIL_VERIFICATION=false for local development only.
+    require-email-verification: ${REQUIRE_EMAIL_VERIFICATION:true}
   mail:
     from: ${MAIL_FROM:no-reply@brightwaydigital.local}
     mode: ${MAIL_MODE:console}   # console | smtp

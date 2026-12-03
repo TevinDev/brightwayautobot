@@ -95,7 +95,12 @@ public class IdentityService {
             throw ApiException.unauthorized("This account is suspended. Please contact support.");
         }
         if (user.getStatus() != User.Status.ACTIVE) {
-            throw ApiException.unauthorized("Please verify your email first. Check your inbox for our link.");
+            if (!props.security().requireEmailVerification()) {
+                // Dev-only bypass (REQUIRE_EMAIL_VERIFICATION=false): treat login as verification.
+                user.verifyEmail();
+            } else {
+                throw ApiException.unauthorized("Please verify your email first. Check your inbox for our link.");
+            }
         }
         String access = jwt.issueAccessToken(user.getId(), user.getEmail());
         IssuedRefresh refresh = issueRefresh(user.getId(), UUID.randomUUID());

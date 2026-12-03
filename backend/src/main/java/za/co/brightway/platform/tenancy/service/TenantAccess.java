@@ -52,6 +52,12 @@ public class TenantAccess {
                 .toList();
     }
 
+    /** Persists a business already resolved through requireBusiness (caller has passed the write check). */
+    @Transactional
+    public Business save(Business business) {
+        return businesses.save(business);
+    }
+
     @Transactional
     public Business createForCurrentUser(String name, Business.Category category) {
         UUID userId = CurrentUser.get();
