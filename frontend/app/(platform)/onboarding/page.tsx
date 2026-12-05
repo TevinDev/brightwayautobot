@@ -3,14 +3,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getMe } from "@/lib/api";
-import { Alert, Button, Card, Field, Stepper } from "@/components/ui";
+import { pickBusiness } from "@/lib/active-business";
+import { Alert, Button, Card, Field, PageHeader, Stepper } from "@/components/ui";
 
 const STEPS = [
   { key: "BUSINESS_DETAILS", label: "Your business" },
   { key: "LOGO", label: "Your logo" },
   { key: "TEMPLATE", label: "Your look" },
   { key: "EDIT", label: "Make it yours" },
-  { key: "ADDRESS", label: "Your address" },
+  { key: "ADDRESS", label: "Your domain" },
   { key: "PLAN", label: "Your plan" },
 ];
 
@@ -30,7 +31,7 @@ export default function OnboardingPage() {
   useEffect(() => {
     getMe().then((me) => {
       setCurrent(me.onboarding.currentStep);
-      setBusinessId(me.businesses[0]?.id ?? null);
+      setBusinessId(pickBusiness(me.businesses)?.id ?? null);
     }).catch(() => router.push("/login"));
     api<{ savedSteps: Record<string, Record<string, string>> }>("/api/v1/onboarding/state")
       .then((s) => setSaved(s.savedSteps || {}))
@@ -67,7 +68,12 @@ export default function OnboardingPage() {
   const step = stepIndex(current);
 
   return (
-    <div className="container-narrow">
+    <div className="app-page app-page-narrow">
+      <PageHeader
+        eyebrow={`Step ${Math.min(step + 1, STEPS.length)} of ${STEPS.length}`}
+        title="Set up your business"
+        subtitle="Everything saves as you go, so you can stop and come back any time."
+      />
       <Stepper current={step} steps={STEPS.map((s) => s.label)} />
       {status ? <Alert kind="success">{status}</Alert> : null}
       {error ? <Alert kind="error">{error}</Alert> : null}
@@ -116,10 +122,10 @@ export default function OnboardingPage() {
             A professional logo builds trust instantly. Choose one of the options below.
           </p>
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-            <Button className="btn-lg" onClick={() => router.push("/brand")}>
+            <Button className="btn-lg" onClick={() => router.push("/brand?logo=create")}>
               Create my logo
             </Button>
-            <Button variant="secondary" className="btn-lg" onClick={() => router.push("/brand")}>
+            <Button variant="secondary" className="btn-lg" onClick={() => router.push("/brand?logo=upload")}>
               I already have one
             </Button>
           </div>
@@ -130,7 +136,7 @@ export default function OnboardingPage() {
         <Card>
           <h2>Build your website</h2>
           <p>
-            Pick a look, change the words and pictures, choose your website address and publish.
+            Pick a look, change the words and pictures, choose your domain and publish.
             Everything saves by itself.
           </p>
           <Button className="btn-lg" onClick={() => router.push("/website")}>
@@ -142,7 +148,8 @@ export default function OnboardingPage() {
       {current === "PLAN" && (
         <Card>
           <h2>Choose your plan</h2>
-          <p>Plans and payments are being added soon. Your website is saved and ready.</p>
+          <p>Try any plan free for 7 days. No card needed. Your website is saved and ready.</p>
+          <Button onClick={() => router.push("/billing")}>See plans and start my free trial</Button>
           <Button className="btn-secondary" onClick={() => router.push("/dashboard")}>
             Back to my dashboard
           </Button>
@@ -151,7 +158,8 @@ export default function OnboardingPage() {
 
       {current === "DONE" && (
         <Card>
-          <h2>You&apos;re all set 🎉</h2>
+          <h2>You&apos;re all set</h2>
+          <p style={{ color: "var(--ink-soft)" }}>Your business is set up. Manage everything from your dashboard.</p>
           <Button onClick={() => router.push("/dashboard")}>Go to my dashboard</Button>
         </Card>
       )}

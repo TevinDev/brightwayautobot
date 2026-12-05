@@ -28,10 +28,41 @@ public class User {
     private Status status;
 
     private Instant emailVerifiedAt;
+    private Instant termsAcceptedAt;
+    private String termsVersion;
     private Instant createdAt;
     private Instant updatedAt;
 
+    @Enumerated(EnumType.STRING)
+    private Role role = Role.CUSTOMER;
+
+    private String totpSecret;
+    /** A new address waiting to be confirmed from that inbox. */
+    private String pendingEmail;
+    /** Encrypted two-step secret shown during setup, until the first code confirms it. */
+    private String totpPending;
+
     protected User() {
+    }
+
+    public enum Role { CUSTOMER, SUPPORT, FINANCE, ADMIN }
+
+    public Role getRole() {
+        return role;
+    }
+
+    public boolean isStaff() {
+        return role != Role.CUSTOMER;
+    }
+
+    /** Encrypted at rest; see TotpService. */
+    public String getTotpSecret() {
+        return totpSecret;
+    }
+
+    public void makeStaff(Role staffRole, String encryptedTotpSecret) {
+        this.role = staffRole;
+        this.totpSecret = encryptedTotpSecret;
     }
 
     public User(String email, String phone, String fullName, String passwordHash) {
@@ -54,6 +85,17 @@ public class User {
         this.updatedAt = Instant.now();
     }
 
+    /** Records consent to the terms of service and privacy policy (POPIA), with the version that was shown. */
+    public void acceptTerms(String version) {
+        this.termsAcceptedAt = Instant.now();
+        this.termsVersion = version;
+    }
+    public Instant getTermsAcceptedAt() {
+        return termsAcceptedAt;
+    }
+    public String getTermsVersion() {
+        return termsVersion;
+    }
     public void verifyEmail() {
         this.emailVerifiedAt = Instant.now();
         this.status = Status.ACTIVE;
@@ -85,5 +127,52 @@ public class User {
 
     public void updatePassword(String hash) {
         this.passwordHash = hash;
+    }
+
+    public void updateProfile(String fullName, String phone) {
+        this.fullName = fullName;
+        this.phone = phone;
+    }
+
+    public String getPendingEmail() {
+        return pendingEmail;
+    }
+
+    public void requestEmailChange(String newEmail) {
+        this.pendingEmail = newEmail.toLowerCase();
+    }
+
+    public void clearPendingEmail() {
+        this.pendingEmail = null;
+    }
+
+    /** Moves the confirmed pending address into place. */
+    public void confirmEmailChange() {
+        if (pendingEmail != null) {
+            this.email = pendingEmail;
+            this.pendingEmail = null;
+        }
+    }
+
+    public boolean isTwoFactorEnabled() {
+        return totpSecret != null;
+    }
+
+    public String getTotpPending() {
+        return totpPending;
+    }
+
+    public void startTwoFactorSetup(String encryptedSecret) {
+        this.totpPending = encryptedSecret;
+    }
+
+    public void enableTwoFactor() {
+        this.totpSecret = totpPending;
+        this.totpPending = null;
+    }
+
+    public void disableTwoFactor() {
+        this.totpSecret = null;
+        this.totpPending = null;
     }
 }

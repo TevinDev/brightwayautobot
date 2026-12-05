@@ -10,15 +10,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import za.co.brightway.platform.publishing.dns.DnsTxtVerifier;
 import za.co.brightway.platform.publishing.domain.Domain;
 import za.co.brightway.platform.publishing.domain.DomainRenewal;
 import za.co.brightway.platform.publishing.domain.DomainTransaction;
+import za.co.brightway.platform.publishing.edge.EdgeDomainPort;
 import za.co.brightway.platform.publishing.registrar.RegistrarPort;
 import za.co.brightway.platform.publishing.repo.DomainRenewalRepository;
 import za.co.brightway.platform.publishing.repo.DomainRepository;
@@ -34,10 +42,21 @@ public class DomainService {
 
     private static final Logger log = LoggerFactory.getLogger(DomainService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Pattern PHONE = Pattern.compile("^\\+?[0-9 ()\\-]{9,20}$");
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final String TXT_PREFIX = "_brightway-verify.";
     private static final String TXT_VALUE_PREFIX = "brightway-verify=";
     static final Duration GIVE_UP_AFTER = Duration.ofDays(7);
+    private static final Pattern LABEL = Pattern.compile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$");
+    private static final Pattern TLD = Pattern.compile("^[a-z]{2,24}(\\.[a-z]{2,24})?$");
+    /** Common South African extensions offered in "Find your domain", in the order shown. All prices are for year one, in rand. */
+    private static final List<String> SUGGESTED_TLDS = List.of("co.za", "com", "org.za", "net.za", "web.za", "net", "org",
+            "africa", "online", "store", "shop", "info", "biz");
+    private static final ExecutorService SEARCH_POOL = Executors.newFixedThreadPool(8, r -> {
+        Thread t = new Thread(r, "domain-search");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final TenantAccess tenantAccess;
     private final SiteLookup sites;
@@ -47,11 +66,17 @@ public class DomainService {
     private final DomainTransactionRepository transactions;
     private final DomainRenewalRepository renewals;
     private final AppProperties props;
+    private final PurchasePayments purchasePayments;
+    private final EdgeDomainPort edge;
+    private final int markupPercent;
+    private final String apexIp;
 
     public DomainService(TenantAccess tenantAccess, SiteLookup sites, RegistrarPort registrar,
                          DnsTxtVerifier dns, DomainRepository domains,
                          DomainTransactionRepository transactions, DomainRenewalRepository renewals,
-                         AppProperties props) {
+                         AppProperties props, PurchasePayments purchasePayments, EdgeDomainPort edge,
+                         @Value("${brightway.registrar.markup-percent:0}") int markupPercent,
+                         @Value("${brightway.publishing.apex-ip:}") String apexIp) {
         this.tenantAccess = tenantAccess;
         this.sites = sites;
         this.registrar = registrar;
@@ -60,6 +85,10 @@ public class DomainService {
         this.transactions = transactions;
         this.renewals = renewals;
         this.props = props;
+        this.purchasePayments = purchasePayments;
+        this.edge = edge;
+        this.markupPercent = markupPercent;
+        this.apexIp = apexIp == null ? "" : apexIp.trim();
     }
 
     // ---- customer operations ----
@@ -80,7 +109,62 @@ public class DomainService {
         boolean takenHere = domains.findByDomainAndStatusNot(domain, Domain.REMOVED).isPresent();
         RegistrarPort.Availability a = registrar.check(domain);
         return map("domain", domain, "available", a.available() && !takenHere,
-                "priceCents", a.priceCents(), "currency", a.currency(), "testMode", registrar.isTestMode());
+                "priceCents", retail(a.priceCents()), "currency", a.currency(), "testMode", registrar.isTestMode());
+    }
+
+    /**
+     * "Find your domain": checks one name across the popular extensions and returns a price for each.
+     * Accepts a bare name ("mybusiness") or a full one ("mybusiness.com"). A typed extension is listed first.
+     * Extensions the registrar does not sell to us are left out.
+     */
+    public Map<String, Object> suggest(UUID businessId, String input) {
+        tenantAccess.requireBusiness(businessId, false);
+        String typed = DomainNames.normalise(input);
+        int dot = typed.indexOf('.');
+        String label = dot < 0 ? typed : typed.substring(0, dot);
+        String typedTld = dot < 0 ? "" : typed.substring(dot + 1);
+        if (!LABEL.matcher(label).matches()) {
+            throw ApiException.badRequest("INVALID_DOMAIN",
+                    "Please use only letters, numbers and dashes, for example mybusiness.");
+        }
+        List<String> tlds = new ArrayList<>();
+        if (TLD.matcher(typedTld).matches()) {
+            tlds.add(typedTld);
+        }
+        for (String tld : SUGGESTED_TLDS) {
+            if (!tlds.contains(tld)) {
+                tlds.add(tld);
+            }
+        }
+        String base = props.publishing().baseDomain();
+        List<String> names = tlds.stream().map(t -> label + "." + t)
+                .filter(n -> DomainNames.isValid(n) && !DomainNames.isPlatformDomain(n, base)).toList();
+
+        // Registrar calls are slow network requests, so they run side by side. No database work happens in them.
+        List<CompletableFuture<RegistrarPort.Availability>> checks = names.stream()
+                .map(n -> CompletableFuture.supplyAsync(() -> registrar.check(n), SEARCH_POOL)).toList();
+        List<Map<String, Object>> results = new ArrayList<>();
+        String currency = "ZAR";
+        for (int i = 0; i < names.size(); i++) {
+            RegistrarPort.Availability a;
+            try {
+                a = checks.get(i).get(25, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw ApiException.badRequest("SEARCH_INTERRUPTED", "The search was interrupted. Please try again.");
+            } catch (ExecutionException | TimeoutException e) {
+                log.warn("Availability check failed for {}: {}", names.get(i), e.getMessage());
+                continue;
+            }
+            if (!a.available() && a.priceCents() == 0) {
+                continue; // an extension the registrar does not sell to us
+            }
+            boolean takenHere = domains.findByDomainAndStatusNot(names.get(i), Domain.REMOVED).isPresent();
+            currency = a.currency();
+            results.add(map("domain", names.get(i), "available", a.available() && !takenHere,
+                    "priceCents", retail(a.priceCents())));
+        }
+        return map("name", label, "currency", currency, "testMode", registrar.isTestMode(), "results", results);
     }
 
     @Transactional
@@ -94,45 +178,106 @@ public class DomainService {
         return view(d);
     }
 
-    public record BuyRequest(String domain, String registrantName, String registrantEmail, Boolean acceptTerms) {
+    public record BuyRequest(String domain, String registrantName, String registrantEmail, String phone,
+                             String address, String city, String province, String postalCode, String country,
+                             Boolean acceptTerms) {
     }
 
+    /**
+     * Starts a purchase. The domain is reserved and the customer is sent to pay. It is registered with the
+     * registrar only after the payment succeeds (see DomainPurchases), never before.
+     */
     @Transactional
     public Map<String, Object> buy(UUID businessId, BuyRequest request) {
         tenantAccess.requireBusiness(businessId, true);
-        SiteLookup.SiteRef site = requireSite(businessId);
+        // A website is optional: a customer can buy a domain just for email and link a website later.
+        UUID websiteId = sites.byBusinessId(businessId).map(SiteLookup.SiteRef::websiteId).orElse(null);
         String domain = validated(request.domain());
-        String regName = request.registrantName() == null ? "" : request.registrantName().trim();
-        String regEmail = request.registrantEmail() == null ? "" : request.registrantEmail().trim();
+        String regName = trimmed(request.registrantName());
+        String regEmail = trimmed(request.registrantEmail());
         if (regName.isEmpty() || regName.length() > 160) {
-            throw ApiException.badRequest("INVALID_REGISTRANT", "Please enter the full name of the person or company who will own this address.");
+            throw ApiException.badRequest("INVALID_REGISTRANT", "Please enter the full name of the person or company who will own this domain.");
         }
         if (!EMAIL.matcher(regEmail).matches() || regEmail.length() > 255) {
             throw ApiException.badRequest("INVALID_REGISTRANT", "Please enter a valid email address for the owner.");
         }
+        String phone = trimmed(request.phone());
+        if (!PHONE.matcher(phone).matches()) {
+            throw ApiException.badRequest("INVALID_REGISTRANT", "Please enter a phone number for the owner, for example 072 123 4567.");
+        }
+        String address = required(request.address(), 255, "street address");
+        String city = required(request.city(), 100, "town or city");
+        String province = required(request.province(), 100, "province");
+        String postalCode = required(request.postalCode(), 20, "postal code");
+        String country = trimmed(request.country()).isEmpty() ? "ZA" : trimmed(request.country()).toUpperCase();
+        if (!country.matches("[A-Z]{2}")) {
+            throw ApiException.badRequest("INVALID_REGISTRANT", "Please choose the owner's country.");
+        }
         if (!Boolean.TRUE.equals(request.acceptTerms())) {
             throw ApiException.badRequest("TERMS_REQUIRED",
-                    "Please confirm that this address will be registered in your name.");
+                    "Please confirm that this domain will be registered in your name.");
+        }
+
+        Optional<Domain> existing = domains.findByDomainAndStatusNot(domain, Domain.REMOVED);
+        if (existing.isPresent() && existing.get().getBusinessId().equals(businessId)
+                && Domain.AWAITING_PAYMENT.equals(existing.get().getStatus())) {
+            // Already started. Take them back to the same payment instead of failing.
+            return checkoutView(existing.get());
         }
         ensureNotInUse(domain);
         RegistrarPort.Availability a = registrar.check(domain);
         if (!a.available()) {
-            throw ApiException.conflict("DOMAIN_UNAVAILABLE", "Sorry, that address is not available. Try another one.");
+            throw ApiException.conflict("DOMAIN_UNAVAILABLE", "Sorry, that domain is not available. Try another one.");
         }
-        RegistrarPort.Registration reg;
-        try {
-            reg = registrar.register(new RegistrarPort.RegistrationRequest(domain, regName, regEmail, 1));
-        } catch (RuntimeException e) {
-            log.error("Registrar {} failed to register {}", registrar.providerName(), domain, e);
-            throw new ApiException(502, "REGISTRAR_ERROR",
-                    "We couldn't register that address right now. Please try again, or message us on WhatsApp.");
+        Domain d = domains.save(Domain.awaitingPayment(businessId, websiteId, domain, retail(a.priceCents()),
+                regName, regEmail, phone, address, city, province, postalCode, country));
+        record(d, "PURCHASE", "platform", "AWAITING_PAYMENT",
+                map("priceCents", d.getPriceCents(), "registrantEmail", regEmail, "testMode", registrar.isTestMode()));
+        return checkoutView(d);
+    }
+
+    /** Opens the payment again for a domain that is waiting to be paid. */
+    @Transactional
+    public Map<String, Object> pay(UUID businessId, UUID domainId) {
+        tenantAccess.requireBusiness(businessId, true);
+        Domain d = requireDomain(businessId, domainId);
+        if (!Domain.AWAITING_PAYMENT.equals(d.getStatus())) {
+            throw ApiException.conflict("NOT_AWAITING_PAYMENT", "This domain doesn't need a payment.");
         }
-        Domain d = domains.save(Domain.purchased(businessId, site.websiteId(), domain, reg.reference(),
-                regName, regEmail, reg.expiresAt()));
-        renewals.save(new DomainRenewal(d.getId(), Instant.now(), reg.expiresAt(), a.priceCents()));
-        record(d, "PURCHASE", registrar.providerName(), "OK",
-                map("priceCents", a.priceCents(), "registrantEmail", regEmail, "testMode", registrar.isTestMode()));
-        return view(d);
+        return checkoutView(d);
+    }
+
+    private Map<String, Object> checkoutView(Domain d) {
+        PurchasePayments.Charge charge = purchasePayments.chargeForDomain(d.getBusinessId(), d.getId(),
+                d.getPriceCents(), "Domain " + d.getDomain() + ", first year");
+        Map<String, Object> m = view(d);
+        m.put("paymentId", charge.paymentId().toString());
+        m.put("checkoutUrl", charge.redirectUrl());
+        m.put("amountCents", d.getPriceCents());
+        if (charge.manual()) {
+            // Bank transfer: nothing to open. The domain is registered once staff confirm the money arrived.
+            m.put("manual", true);
+            m.put("reference", charge.reference());
+            m.put("bankDetails", charge.bankDetails());
+        }
+        return m;
+    }
+
+    /** Price shown to the customer: the registrar's price plus Brightway's markup. */
+    long retail(long wholesaleCents) {
+        return Math.round(wholesaleCents * (100 + markupPercent) / 100.0);
+    }
+
+    private static String trimmed(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static String required(String value, int max, String what) {
+        String v = trimmed(value);
+        if (v.isEmpty() || v.length() > max) {
+            throw ApiException.badRequest("INVALID_REGISTRANT", "Please enter the owner's " + what + ".");
+        }
+        return v;
     }
 
     @Transactional
@@ -145,23 +290,76 @@ public class DomainService {
         boolean found = dns.txtRecords(TXT_PREFIX + d.getDomain()).stream()
                 .anyMatch(v -> v.equals(TXT_VALUE_PREFIX + d.getVerificationToken()));
         if (found) {
+            try {
+                edge.attach(d.getDomain());
+            } catch (RuntimeException e) {
+                // Ownership is proven but the secure connection could not be switched on. Stay pending so the
+                // customer can press "Check my domain now" again, instead of showing a site that does not load.
+                log.error("Could not add {} to the edge ({}): {}", d.getDomain(), edge.providerName(), e.getMessage());
+                d.markStillWaiting("We confirmed your domain, but we couldn't switch on its secure connection yet. "
+                        + "Please try again in a few minutes.", false);
+                record(d, "VERIFY", edge.providerName(), "EDGE_FAILED", map("error", String.valueOf(e.getMessage())));
+                return view(domains.save(d));
+            }
             d.markVerified();
             record(d, "VERIFY", "dns", "OK", map());
+            if (!edge.isNoop()) {
+                record(d, "VERIFY", edge.providerName(), "EDGE_OK", map());
+            }
         } else {
             boolean expired = Duration.between(d.getCreatedAt(), Instant.now()).compareTo(GIVE_UP_AFTER) > 0;
-            d.markStillWaiting("We can't see your address details yet. Changes can take a few hours to show up.", expired);
+            d.markStillWaiting("We can't see your domain details yet. Changes can take a few hours to show up.", expired);
             record(d, "VERIFY", "dns", "NOT_FOUND", map());
         }
         return view(domains.save(d));
+    }
+
+    /** Puts a domain the customer already owns in front of their website. */
+    @Transactional
+    public Map<String, Object> useForWebsite(UUID businessId, UUID domainId) {
+        tenantAccess.requireBusiness(businessId, true);
+        Domain d = requireDomain(businessId, domainId);
+        if (d.getWebsiteId() != null) {
+            return view(d);
+        }
+        if (!Domain.ACTIVE.equals(d.getStatus())) {
+            throw ApiException.conflict("DOMAIN_NOT_READY", "This domain is not ready yet. Please try again once it is set up.");
+        }
+        SiteLookup.SiteRef site = requireSite(businessId);
+        try {
+            edge.attach(d.getDomain());
+        } catch (RuntimeException e) {
+            log.error("Could not add {} to the edge ({}): {}", d.getDomain(), edge.providerName(), e.getMessage());
+            record(d, "CONNECT", edge.providerName(), "EDGE_FAILED", map("error", String.valueOf(e.getMessage())));
+            throw ApiException.conflict("EDGE_FAILED", "We couldn't switch on your website for this domain yet. Please try again in a few minutes.");
+        }
+        d.linkToWebsite(site.websiteId());
+        domains.save(d);
+        record(d, "CONNECT", "platform", "LINKED", map("websiteId", site.websiteId().toString()));
+        return view(d);
     }
 
     @Transactional
     public Map<String, Object> remove(UUID businessId, UUID domainId) {
         tenantAccess.requireBusiness(businessId, true);
         Domain d = requireDomain(businessId, domainId);
+        if (Domain.REGISTERING.equals(d.getStatus())) {
+            throw ApiException.conflict("PAID_REGISTERING",
+                    "You have paid for this domain and we are setting it up. Please message us on WhatsApp if you need to cancel.");
+        }
+        boolean wasLive = Domain.ACTIVE.equals(d.getStatus());
         d.markRemoved();
         domains.save(d);
         record(d, "REMOVE", "platform", "OK", map());
+        if (wasLive && d.getWebsiteId() != null) {
+            try {
+                edge.detach(d.getDomain());
+            } catch (RuntimeException e) {
+                // The customer's site no longer routes to this domain either way. Leave a trail to clean up.
+                log.warn("Could not remove {} from the edge ({}): {}", d.getDomain(), edge.providerName(), e.getMessage());
+                record(d, "REMOVE", edge.providerName(), "EDGE_FAILED", map("error", String.valueOf(e.getMessage())));
+            }
+        }
         return map("removed", true);
     }
 
@@ -176,7 +374,8 @@ public class DomainService {
             String label = h.substring(0, h.length() - base.length() - 1);
             return platformLabel(label);
         }
-        return activeCustomDomain(h).flatMap(d -> sites.byWebsiteId(d.getWebsiteId())).map(SiteLookup.SiteRef::subdomain);
+        return activeCustomDomain(h).filter(d -> d.getWebsiteId() != null)
+                .flatMap(d -> sites.byWebsiteId(d.getWebsiteId())).map(SiteLookup.SiteRef::subdomain);
     }
 
     /** Used by the TLS terminator before it requests a certificate for a hostname. */
@@ -188,7 +387,7 @@ public class DomainService {
             String label = h.substring(0, h.length() - base.length() - 1);
             return platformLabel(label).flatMap(sites::bySubdomain).isPresent();
         }
-        return activeCustomDomain(h).isPresent();
+        return activeCustomDomain(h).filter(d -> d.getWebsiteId() != null).isPresent();
     }
 
     // ---- internals ----
@@ -210,31 +409,31 @@ public class DomainService {
 
     private SiteLookup.SiteRef requireSite(UUID businessId) {
         return sites.byBusinessId(businessId).orElseThrow(() -> ApiException.badRequest("NO_WEBSITE",
-                "Please create your website first, then connect your address."));
+                "Please create your website first, then connect your domain."));
     }
 
     private Domain requireDomain(UUID businessId, UUID domainId) {
         return domains.findByIdAndBusinessId(domainId, businessId)
                 .filter(d -> !Domain.REMOVED.equals(d.getStatus()))
-                .orElseThrow(() -> ApiException.notFound("We couldn't find that address."));
+                .orElseThrow(() -> ApiException.notFound("We couldn't find that domain."));
     }
 
     private String validated(String input) {
         String domain = DomainNames.normalise(input);
         if (!DomainNames.isValid(domain)) {
             throw ApiException.badRequest("INVALID_DOMAIN",
-                    "That doesn't look like a website address. It should look like mybusiness.co.za");
+                    "That doesn't look like a domain name. It should look like mybusiness.co.za");
         }
         if (DomainNames.isPlatformDomain(domain, props.publishing().baseDomain())) {
             throw ApiException.badRequest("PLATFORM_DOMAIN",
-                    "That is a Brightway address. Use the “My website address” tab to change it.");
+                    "That is a Brightway domain. Use the “My domain” tab to change it.");
         }
         return domain;
     }
 
     private void ensureNotInUse(String domain) {
         if (domains.findByDomainAndStatusNot(domain, Domain.REMOVED).isPresent()) {
-            throw ApiException.conflict("DOMAIN_IN_USE", "That address is already connected to a website.");
+            throw ApiException.conflict("DOMAIN_IN_USE", "That domain is already connected to a website.");
         }
     }
 
@@ -256,25 +455,36 @@ public class DomainService {
         m.put("status", d.getStatus());
         m.put("statusLabel", switch (d.getStatus()) {
             case Domain.ACTIVE -> "Connected";
+            case Domain.AWAITING_PAYMENT -> "Waiting for payment";
+            case Domain.REGISTERING -> "Paid. Setting up your domain";
             case Domain.FAILED -> "We couldn't connect it yet";
-            default -> "Waiting for your address details";
+            default -> "Waiting for your domain details";
         });
+        m.put("hasWebsite", d.getWebsiteId() != null);
         m.put("lastCheckedAt", d.getLastCheckedAt() == null ? null : d.getLastCheckedAt().toString());
         m.put("message", d.getFailureReason());
         if (Domain.PURCHASED.equals(d.getOrigin())) {
             m.put("expiresAt", d.getExpiresAt() == null ? null : d.getExpiresAt().toString());
             m.put("registrantName", d.getRegistrantName());
             m.put("registrantEmail", d.getRegistrantEmail());
+            m.put("priceCents", d.getPriceCents());
         }
         if (Domain.CONNECTED.equals(d.getOrigin()) && !Domain.ACTIVE.equals(d.getStatus())) {
             List<Map<String, Object>> records = new ArrayList<>();
-            records.add(map("purpose", "Shows us this address is yours", "type", "TXT",
+            records.add(map("purpose", "Shows us this domain is yours", "type", "TXT",
                     "name", TXT_PREFIX + d.getDomain(), "value", TXT_VALUE_PREFIX + d.getVerificationToken()));
-            records.add(map("purpose", "Sends visitors to your website", "type", "CNAME",
-                    "name", d.getDomain(), "value", props.publishing().cnameTarget()));
+            boolean apex = DomainNames.isApex(d.getDomain());
+            if (apex && !apexIp.isEmpty()) {
+                // A main domain cannot use a CNAME, so it points at the edge's address instead.
+                records.add(map("purpose", "Sends visitors to your website", "type", "A",
+                        "name", d.getDomain(), "value", apexIp));
+            } else {
+                records.add(map("purpose", "Sends visitors to your website", "type", "CNAME",
+                        "name", d.getDomain(), "value", props.publishing().cnameTarget()));
+            }
             m.put("records", records);
-            if (DomainNames.isApex(d.getDomain())) {
-                m.put("note", "Some providers don't allow the second detail on a main address. If yours doesn't, "
+            if (apex && apexIp.isEmpty()) {
+                m.put("note", "Some providers don't allow the second detail on a main domain. If yours doesn't, "
                         + "connect www." + d.getDomain() + " instead, or message us on WhatsApp and we will help.");
             }
         }

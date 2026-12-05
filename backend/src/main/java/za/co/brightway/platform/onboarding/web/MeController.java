@@ -1,5 +1,7 @@
 package za.co.brightway.platform.onboarding.web;
 
+import za.co.brightway.platform.shared.flags.FeatureFlags;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,11 +22,14 @@ public class MeController {
     private final IdentityService identity;
     private final TenantAccess tenantAccess;
     private final OnboardingService onboarding;
+    private final FeatureFlags flags;
 
-    public MeController(IdentityService identity, TenantAccess tenantAccess, OnboardingService onboarding) {
+    public MeController(IdentityService identity, TenantAccess tenantAccess, OnboardingService onboarding,
+                        FeatureFlags flags) {
         this.identity = identity;
         this.tenantAccess = tenantAccess;
         this.onboarding = onboarding;
+        this.flags = flags;
     }
 
     @GetMapping("/api/v1/me")
@@ -44,10 +49,19 @@ public class MeController {
         body.put("fullName", user.getFullName());
         body.put("phone", user.getPhone());
         body.put("status", user.getStatus().name());
+        body.put("role", user.getRole().name());
         body.put("onboarding", Map.of(
                 "currentStep", state.getCurrentStep().name(),
                 "completed", state.isCompleted()));
         body.put("businesses", businesses);
+        var add = onboarding.addWebsiteStatus();
+        Map<String, Object> addWebsite = new LinkedHashMap<>();
+        addWebsite.put("allowed", add.allowed());
+        addWebsite.put("reason", add.reason());
+        addWebsite.put("websites", add.websites());
+        body.put("addWebsite", addWebsite);
+        // Parts of the app that staff can switch on and off, so menus can hide what is not offered.
+        body.put("features", Map.of("businessEmail", flags.isEnabled(FeatureFlags.BUSINESS_EMAIL)));
         return ResponseEntity.ok(body);
     }
 }

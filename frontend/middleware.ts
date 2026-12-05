@@ -29,12 +29,18 @@ export async function middleware(req: NextRequest) {
   } catch {
     /* backend unreachable: fall through to "not found" */
   }
+  // Keep the path (for example /shop) so customer websites can have more than one page.
   const url = req.nextUrl.clone();
-  url.pathname = `/site/${subdomain}`;
-  return NextResponse.rewrite(url);
+  const path = req.nextUrl.pathname === "/" ? "" : req.nextUrl.pathname;
+  url.pathname = `/site/${subdomain}${path}`;
+  // Pages build their links from this: on the customer's own host, links have no /site/{address} prefix.
+  const headers = new Headers(req.headers);
+  headers.set("x-site-base", "");
+  return NextResponse.rewrite(url, { request: { headers } });
 }
 
 export const config = {
-  // Everything except framework assets and the visit counter route.
-  matcher: ["/((?!_next/|api/|favicon.ico).*)"],
+  // Everything except framework assets, the visit counter route and static images in /public.
+  // Images must be skipped so the next/image optimiser can read them without being host-routed.
+  matcher: ["/((?!_next/|api/|favicon.ico|.*\\.(?:jpg|jpeg|png|webp|svg|gif|ico)$).*)"],
 };

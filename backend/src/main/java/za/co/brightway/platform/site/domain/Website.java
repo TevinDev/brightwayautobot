@@ -78,6 +78,12 @@ public class Website {
         touch();
     }
 
+    /** Switches to another look. The owner's words and pictures are carried over by the caller. */
+    public void changeTemplateVersion(UUID newTemplateVersionId) {
+        this.templateVersionId = newTemplateVersionId;
+        touch();
+    }
+
     public UUID getId() {
         return id;
     }

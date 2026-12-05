@@ -90,6 +90,33 @@ class SectionContentValidatorTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void reviewsAndQuestionsKeepOnlyTheirOwnFields() {
+        Map<String, Object> reviews = clean(SectionType.TESTIMONIALS, Map.of("title", "Kind words", "items", List.of(
+                Map.of("quote", "  Great service!  ", "name", "Thandi", "onclick", "alert(1)"))));
+        Map<String, Object> first = ((List<Map<String, Object>>) reviews.get("items")).get(0);
+        assertThat(first).containsOnlyKeys("quote", "name");
+        assertThat(first.get("quote")).isEqualTo("Great service!");
+
+        Map<String, Object> faq = clean(SectionType.FAQ, Map.of("items", List.of(
+                Map.of("question", "Do you deliver?", "answer", "Yes, in Soweto."))));
+        assertThat(((List<Map<String, Object>>) faq.get("items")).get(0))
+                .containsEntry("question", "Do you deliver?").containsEntry("answer", "Yes, in Soweto.");
+    }
+
+    @Test
+    void reviewsAndQuestionsAreChecked() {
+        assertThatThrownBy(() -> clean(SectionType.TESTIMONIALS, Map.of("items", List.of(Map.of("name", "No text")))))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> clean(SectionType.FAQ, Map.of("items", List.of(Map.of("question", "No answer?")))))
+                .isInstanceOf(ApiException.class);
+        List<Map<String, Object>> seven = java.util.stream.IntStream.range(0, 7)
+                .mapToObj(i -> Map.<String, Object>of("quote", "Review " + i)).toList();
+        assertThatThrownBy(() -> clean(SectionType.TESTIMONIALS, Map.of("items", seven)))
+                .isInstanceOf(ApiException.class);
+    }
+
+    @Test
     void galleryKeepsOnlyOwnedImages() {
         Map<String, Object> out = clean(SectionType.GALLERY,
                 Map.of("imageAssetIds", List.of(owned.toString())));

@@ -12,7 +12,7 @@ import java.util.UUID;
 @Table(name = "email_tokens")
 public class EmailToken {
 
-    public enum Purpose { EMAIL_VERIFICATION, PASSWORD_RESET }
+    public enum Purpose { EMAIL_VERIFICATION, PASSWORD_RESET, EMAIL_CHANGE }
 
     @Id
     private UUID id;

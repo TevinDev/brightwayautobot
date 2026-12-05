@@ -40,6 +40,11 @@ public class DomainController {
         return ResponseEntity.ok(domains.search(id, name));
     }
 
+    @GetMapping("/domains/suggest")
+    public ResponseEntity<Map<String, Object>> suggest(@PathVariable UUID id, @RequestParam("name") String name) {
+        return ResponseEntity.ok(domains.suggest(id, name));
+    }
+
     @PostMapping("/domains/connect")
     public ResponseEntity<Map<String, Object>> connect(@PathVariable UUID id, @RequestBody ConnectRequest request) {
         return ResponseEntity.ok(domains.connect(id, request.domain()));
@@ -51,9 +56,19 @@ public class DomainController {
         return ResponseEntity.ok(domains.buy(id, request));
     }
 
+    @PostMapping("/domains/{domainId}/pay")
+    public ResponseEntity<Map<String, Object>> pay(@PathVariable UUID id, @PathVariable UUID domainId) {
+        return ResponseEntity.ok(domains.pay(id, domainId));
+    }
+
     @PostMapping("/domains/{domainId}/verify")
     public ResponseEntity<Map<String, Object>> verify(@PathVariable UUID id, @PathVariable UUID domainId) {
         return ResponseEntity.ok(domains.verify(id, domainId));
+    }
+
+    @PostMapping("/domains/{domainId}/use-for-website")
+    public ResponseEntity<Map<String, Object>> useForWebsite(@PathVariable UUID id, @PathVariable UUID domainId) {
+        return ResponseEntity.ok(domains.useForWebsite(id, domainId));
     }
 
     @DeleteMapping("/domains/{domainId}")

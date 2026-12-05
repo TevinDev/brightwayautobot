@@ -21,6 +21,8 @@ import za.co.brightway.platform.branding.domain.BrandProfile;
 import za.co.brightway.platform.branding.repo.AssetRepository;
 import za.co.brightway.platform.branding.repo.BrandProfileRepository;
 import za.co.brightway.platform.branding.storage.StoragePort;
+import za.co.brightway.platform.shared.entitlement.EntitlementChecker;
+import za.co.brightway.platform.shared.entitlement.Features;
 import za.co.brightway.platform.shared.error.ApiException;
 import za.co.brightway.platform.site.domain.PageSection;
 import za.co.brightway.platform.site.domain.PublishedVersion;
@@ -55,13 +57,15 @@ public class SiteService {
     private final BrandProfileRepository brandProfiles;
     private final SectionContentValidator validator;
     private final StoragePort storage;
+    private final EntitlementChecker entitlements;
 
     public SiteService(TenantAccess tenantAccess, TemplateRepository templates,
                        TemplateVersionRepository templateVersions, WebsiteRepository websites,
                        WebsitePageRepository pages, PageSectionRepository sections,
                        PublishedVersionRepository publishedVersions, AssetRepository assets,
                        BrandProfileRepository brandProfiles, SectionContentValidator validator,
-                       StoragePort storage) {
+                       StoragePort storage, EntitlementChecker entitlements) {
+        this.entitlements = entitlements;
         this.tenantAccess = tenantAccess;
         this.templates = templates;
         this.templateVersions = templateVersions;
@@ -83,8 +87,85 @@ public class SiteService {
                 .map(t -> SiteMaps.of(
                         "code", t.getCode(),
                         "name", t.getName(),
-                        "categories", Arrays.stream(t.getCategories().split(",")).map(String::trim).toList()))
+                        "categories", Arrays.stream(t.getCategories().split(",")).map(String::trim).toList(),
+                        "tier", t.getTier().name(),
+                        "requiredPlan", t.getTier().lowestPlanName()))
                 .toList();
+    }
+
+    // ---- plan limits on looks ----
+
+    private boolean designAllowed(UUID businessId, Template template) {
+        String feature = template.getTier().feature();
+        return feature == null || entitlements.has(businessId, feature);
+    }
+
+    private ApiException designLocked(Template template, String when) {
+        return new ApiException(402, "PLAN_REQUIRED", "The " + template.getName() + " look is part of the "
+                + template.getTier().lowestPlanName() + " plan and above. " + when);
+    }
+
+    private void requireDesign(UUID businessId, Template template) {
+        if (!designAllowed(businessId, template)) {
+            throw designLocked(template, "Upgrade your plan, or choose a look that is included in yours.");
+        }
+    }
+
+    /**
+     * Every design filled in with this business's own name, details, logo and colours, so the owner can
+     * compare them before choosing. Read-only: nothing is created or saved.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> previewTemplates(UUID businessId) {
+        Business business = tenantAccess.requireBusiness(businessId, false);
+        Map<String, Object> brand = brandView(businessId, new LinkedHashSet<>());
+        Map<String, Object> businessView = SiteMaps.of(
+                "name", business.getName(),
+                "description", business.getDescription(),
+                "category", business.getCategory().name(),
+                "phone", business.getPhoneNumber(),
+                "whatsapp", business.getWhatsAppNumber(),
+                "email", business.getEmail(),
+                "areaServed", business.getAreaServed(),
+                "openingHours", business.getOpeningHours());
+        String currentCode = websites.findByBusinessId(businessId).map(w -> currentTemplate(w).getCode()).orElse(null);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Template template : templates.findByActiveTrue().stream()
+                .sorted(java.util.Comparator.comparing(Template::getCode)).toList()) {
+            TemplateVersion version = templateVersions.findFirstByTemplateIdOrderByVersionDesc(template.getId())
+                    .orElse(null);
+            if (version == null) {
+                continue;
+            }
+            List<Map<String, Object>> sectionViews = new ArrayList<>();
+            int order = 0;
+            for (Map<String, Object> entry : version.getLayout()) {
+                SectionType type = SectionType.valueOf(String.valueOf(entry.get("type")));
+                sectionViews.add(SiteMaps.of(
+                        "id", template.getCode() + "-" + order++,
+                        "type", type.name(),
+                        "visible", !Boolean.FALSE.equals(entry.get("visible")),
+                        "content", SiteDefaults.forSection(type, business),
+                        "updatedAt", Instant.now().toString()));
+            }
+            out.add(SiteMaps.of(
+                    "code", template.getCode(),
+                    "name", template.getName(),
+                    "categories", Arrays.stream(template.getCategories().split(",")).map(String::trim).toList(),
+                    "tier", template.getTier().name(),
+                    "requiredPlan", template.getTier().lowestPlanName(),
+                    "locked", !designAllowed(businessId, template),
+                    "current", currentCode != null && currentCode.equals(template.getCode()),
+                    "site", SiteMaps.of(
+                            "subdomain", "preview",
+                            "template", SiteMaps.of("code", template.getCode(), "name", template.getName()),
+                            "business", businessView,
+                            "brand", brand,
+                            "pages", List.of(SiteMaps.of("path", HOME_PATH, "title", business.getName(),
+                                    "sections", sectionViews)),
+                            "assetIds", List.of())));
+        }
+        return out;
     }
 
     // ---- draft lifecycle ----
@@ -104,6 +185,7 @@ public class SiteService {
         Template template = templates.findByCodeAndActiveTrue(templateCode)
                 .orElseThrow(() -> ApiException.badRequest("UNKNOWN_TEMPLATE",
                         "Please choose one of the website designs offered."));
+        requireDesign(businessId, template);
         TemplateVersion version = templateVersions.findFirstByTemplateIdOrderByVersionDesc(template.getId())
                 .orElseThrow(() -> new IllegalStateException("Template " + templateCode + " has no version"));
 
@@ -119,6 +201,57 @@ public class SiteService {
             sections.save(new PageSection(home.getId(), type.name(),
                     SiteDefaults.forSection(type, business), order++, visible));
         }
+        return view(business, website, false);
+    }
+
+    /**
+     * Switches the website to another look, keeping the owner's words and pictures. Sections the new look
+     * also has keep their content and visibility. Sections it doesn't have are kept but hidden at the end,
+     * so switching back loses nothing. Sections the new look adds start with the usual starting text.
+     */
+    @Transactional
+    public Map<String, Object> changeTemplate(UUID businessId, String templateCode) {
+        Business business = tenantAccess.requireBusiness(businessId, true);
+        Website website = requireWebsite(businessId);
+        Template template = templates.findByCodeAndActiveTrue(templateCode)
+                .orElseThrow(() -> ApiException.badRequest("UNKNOWN_TEMPLATE",
+                        "Please choose one of the website designs offered."));
+        requireDesign(businessId, template);
+        TemplateVersion version = templateVersions.findFirstByTemplateIdOrderByVersionDesc(template.getId())
+                .orElseThrow(() -> new IllegalStateException("Template " + templateCode + " has no version"));
+        if (version.getId().equals(website.getTemplateVersionId())) {
+            return view(business, website, false);
+        }
+        WebsitePage home = pages.findByWebsiteIdOrderBySortOrderAsc(website.getId()).stream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("Website has no home page"));
+
+        Map<String, java.util.ArrayDeque<PageSection>> unused = new LinkedHashMap<>();
+        for (PageSection s : sections.findByPageIdOrderBySortOrderAsc(home.getId())) {
+            unused.computeIfAbsent(s.getSectionType(), k -> new java.util.ArrayDeque<>()).add(s);
+        }
+        int order = 0;
+        for (Map<String, Object> entry : version.getLayout()) {
+            SectionType type = SectionType.valueOf(String.valueOf(entry.get("type")));
+            java.util.ArrayDeque<PageSection> same = unused.get(type.name());
+            if (same != null && !same.isEmpty()) {
+                PageSection kept = same.poll();
+                kept.changeSortOrder(order++);
+                sections.save(kept);
+            } else {
+                boolean visible = !Boolean.FALSE.equals(entry.get("visible"));
+                sections.save(new PageSection(home.getId(), type.name(),
+                        SiteDefaults.forSection(type, business), order++, visible));
+            }
+        }
+        for (java.util.ArrayDeque<PageSection> rest : unused.values()) {
+            for (PageSection left : rest) {
+                left.changeSortOrder(order++);
+                left.changeVisibility(false);
+                sections.save(left);
+            }
+        }
+        website.changeTemplateVersion(version.getId());
+        websites.save(website);
         return view(business, website, false);
     }
 
@@ -178,12 +311,12 @@ public class SiteService {
                     SubdomainPolicy.slugFrom(candidate));
         }
         if (SubdomainPolicy.isReserved(candidate)) {
-            return addressResult(false, "That address is reserved. Please choose another.",
+            return addressResult(false, "That domain is reserved. Please choose another.",
                     SubdomainPolicy.uniqueSuggestion(candidate, websites::existsBySubdomain));
         }
         Optional<Website> holder = websites.findBySubdomain(candidate);
         if (holder.isPresent() && !holder.get().getBusinessId().equals(businessId)) {
-            return addressResult(false, "Sorry, that address is already taken.",
+            return addressResult(false, "Sorry, that domain is already taken.",
                     SubdomainPolicy.uniqueSuggestion(candidate, websites::existsBySubdomain));
         }
         return addressResult(true, null, null);
@@ -199,11 +332,11 @@ public class SiteService {
                     "Use 3 to 31 letters or numbers, with single hyphens between words.");
         }
         if (SubdomainPolicy.isReserved(candidate)) {
-            throw ApiException.badRequest("RESERVED_ADDRESS", "That address is reserved. Please choose another.");
+            throw ApiException.badRequest("RESERVED_ADDRESS", "That domain is reserved. Please choose another.");
         }
         Optional<Website> holder = websites.findBySubdomain(candidate);
         if (holder.isPresent() && !holder.get().getId().equals(website.getId())) {
-            throw ApiException.conflict("ADDRESS_TAKEN", "Sorry, that address is already taken. Try another.");
+            throw ApiException.conflict("ADDRESS_TAKEN", "Sorry, that domain is already taken. Try another.");
         }
         website.changeAddress(candidate);
         websites.save(website);
@@ -250,6 +383,12 @@ public class SiteService {
     public Map<String, Object> publish(UUID businessId) {
         Business business = tenantAccess.requireBusiness(businessId, true);
         Website website = requireWebsite(businessId);
+        entitlements.require(businessId, Features.PUBLISH);
+        Template current = currentTemplate(website);
+        if (!designAllowed(businessId, current)) {
+            // The live site stays as it was; only new changes are held back until the plan or the look changes.
+            throw designLocked(current, "Upgrade your plan, or switch to a look included in yours, then publish again.");
+        }
         if (website.isSuspended()) {
             throw ApiException.conflict("SITE_SUSPENDED",
                     "Your website is paused. Please contact us on WhatsApp and we will help.");
@@ -296,6 +435,13 @@ public class SiteService {
 
     // ---- internals ----
 
+    private Template currentTemplate(Website website) {
+        TemplateVersion version = templateVersions.findById(website.getTemplateVersionId())
+                .orElseThrow(() -> new IllegalStateException("Website has no template version"));
+        return templates.findById(version.getTemplateId())
+                .orElseThrow(() -> new IllegalStateException("Template missing for website"));
+    }
+
     private Website requireWebsite(UUID businessId) {
         return websites.findByBusinessId(businessId)
                 .orElseThrow(() -> ApiException.notFound("You haven't created your website yet."));
@@ -320,6 +466,28 @@ public class SiteService {
         Website website = requireWebsite(businessId);
         website.suspend(reason);
         websites.save(website);
+    }
+
+    /** Pauses a website because its plan ended. Keeps an earlier reason if staff already paused it. */
+    @Transactional
+    public void suspendForPlan(UUID businessId, String reason) {
+        websites.findByBusinessId(businessId).ifPresent(w -> {
+            if (!w.isSuspended()) {
+                w.suspend(reason);
+                websites.save(w);
+            }
+        });
+    }
+
+    /** Brings a website back only if it was paused for exactly this reason. */
+    @Transactional
+    public void reinstateIfReason(UUID businessId, String reason) {
+        websites.findByBusinessId(businessId).ifPresent(w -> {
+            if (w.isSuspended() && reason.equals(w.getSuspendedReason())) {
+                w.reinstate();
+                websites.save(w);
+            }
+        });
     }
 
     @Transactional
@@ -367,12 +535,19 @@ public class SiteService {
         Template template = templates.findById(version.getTemplateId())
                 .orElseThrow(() -> new IllegalStateException("Template missing for website"));
 
+        boolean whatsappAllowed = entitlements.has(business.getId(), Features.WHATSAPP);
+        boolean extraSectionsAllowed = entitlements.has(business.getId(), Features.EXTRA_SECTIONS);
         Set<String> assetIds = new LinkedHashSet<>();
         List<Map<String, Object>> pageViews = new ArrayList<>();
         for (WebsitePage page : pages.findByWebsiteIdOrderBySortOrderAsc(website.getId())) {
             List<Map<String, Object>> sectionViews = new ArrayList<>();
             for (PageSection section : sections.findByPageIdOrderBySortOrderAsc(page.getId())) {
                 if (publicOnly && !section.isVisible()) {
+                    continue;
+                }
+                // Sections the plan does not include are left out of the live site (and kept in the draft).
+                if (publicOnly && ((SectionType.valueOf(section.getSectionType()).isExtra() && !extraSectionsAllowed)
+                        || (SectionType.WHATSAPP_CTA.name().equals(section.getSectionType()) && !whatsappAllowed))) {
                     continue;
                 }
                 collectAssetIds(section.getContent(), assetIds);
@@ -391,7 +566,7 @@ public class SiteService {
                 "description", business.getDescription(),
                 "category", business.getCategory().name(),
                 "phone", business.getPhoneNumber(),
-                "whatsapp", business.getWhatsAppNumber(),
+                "whatsapp", (publicOnly && !whatsappAllowed) ? null : business.getWhatsAppNumber(),
                 "email", business.getEmail(),
                 "areaServed", business.getAreaServed(),
                 "openingHours", business.getOpeningHours()));
@@ -401,9 +576,19 @@ public class SiteService {
         if (!publicOnly) {
             m.put("status", website.getStatus());
             m.put("suspended", website.isSuspended());
+            m.put("entitlements", SiteMaps.of(
+                    "publish", entitlements.has(business.getId(), Features.PUBLISH),
+                    "whatsapp", whatsappAllowed,
+                    "extraSections", extraSectionsAllowed,
+                    "customDomain", entitlements.has(business.getId(), Features.CUSTOM_DOMAIN),
+                    "analytics", entitlements.has(business.getId(), Features.ANALYTICS)));
             m.put("publishedVersion", website.getPublishedVersion());
             m.put("publishedAt", website.getPublishedAt() == null ? null : website.getPublishedAt().toString());
             m.put("hasUnpublishedChanges", hasUnpublishedChanges(business, website));
+            // Whether the plan still includes this look. If not, the live site stays up but new changes can't be published.
+            m.put("design", SiteMaps.of("tier", template.getTier().name(),
+                    "allowed", designAllowed(business.getId(), template),
+                    "requiredPlan", template.getTier().lowestPlanName()));
         }
         return m;
     }

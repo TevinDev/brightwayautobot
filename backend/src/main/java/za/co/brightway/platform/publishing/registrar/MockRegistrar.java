@@ -3,6 +3,7 @@ package za.co.brightway.platform.publishing.registrar;
 import jakarta.annotation.PostConstruct;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,7 +24,7 @@ public class MockRegistrar implements RegistrarPort {
     private static final Logger log = LoggerFactory.getLogger(MockRegistrar.class);
     private static final Set<String> SA_SUFFIXES = Set.of(".co.za", ".org.za", ".net.za", ".web.za");
 
-    private final Set<String> registered = ConcurrentHashMap.newKeySet();
+    private final Map<String, Registration> registered = new ConcurrentHashMap<>();
 
     @PostConstruct
     void warn() {
@@ -43,18 +44,20 @@ public class MockRegistrar implements RegistrarPort {
 
     @Override
     public Availability check(String domain) {
-        boolean free = !domain.contains("taken") && !registered.contains(domain);
+        boolean free = !domain.contains("taken") && !registered.containsKey(domain);
         boolean sa = SA_SUFFIXES.stream().anyMatch(domain::endsWith);
         return new Availability(free, sa ? 11500 : 24900, "ZAR");
     }
 
     @Override
     public Registration register(RegistrationRequest request) {
-        if (!check(request.domain()).available()) {
-            throw new IllegalStateException("Domain is not available: " + request.domain());
-        }
-        registered.add(request.domain());
-        return new Registration("mock-" + UUID.randomUUID(),
-                Instant.now().plus(365L * request.years(), ChronoUnit.DAYS));
+        // Registering the same domain twice returns the first result, like a real adapter must.
+        return registered.computeIfAbsent(request.domain(), name -> {
+            if (name.contains("taken")) {
+                throw new IllegalStateException("Domain is not available: " + name);
+            }
+            return new Registration("mock-" + UUID.randomUUID(),
+                    Instant.now().plus(365L * request.years(), ChronoUnit.DAYS));
+        });
     }
 }

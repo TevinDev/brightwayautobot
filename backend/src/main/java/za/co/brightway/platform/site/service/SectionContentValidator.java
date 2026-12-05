@@ -41,12 +41,63 @@ public class SectionContentValidator {
                 put(out, "title", text(in, "title", "Heading", 80, false));
                 out.put("imageAssetIds", images(in.get("imageAssetIds"), ownsAsset));
             }
+            case TESTIMONIALS -> {
+                put(out, "title", text(in, "title", "Heading", 80, false));
+                out.put("items", testimonials(in.get("items")));
+            }
+            case FAQ -> {
+                put(out, "title", text(in, "title", "Heading", 80, false));
+                out.put("items", questions(in.get("items")));
+            }
+            case STATS -> {
+                put(out, "title", text(in, "title", "Heading", 80, false));
+                out.put("items", stats(in.get("items")));
+            }
+            case PROCESS, WHY_US -> {
+                put(out, "title", text(in, "title", "Heading", 80, false));
+                put(out, "intro", text(in, "intro", "Introduction", 240, false));
+                out.put("items", titledItems(in.get("items"), type == SectionType.PROCESS ? "steps" : "reasons"));
+            }
             default -> {
                 put(out, "title", text(in, "title", "Heading", 80, false));
                 put(out, "note", text(in, "note", "Note", 160, false));
             }
         }
         return out;
+    }
+
+    static final int MAX_STATS = 4;
+    static final int MAX_TITLED = 6;
+
+    private List<Map<String, Object>> stats(Object raw) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<?, ?> item : listOfMaps(raw, MAX_STATS, "figures")) {
+            String value = text(item, "value", "Figure", 12, false);
+            String label = text(item, "label", "Figure label", 40, false);
+            if (value == null || label == null) {
+                throw bad("Each figure needs a number and a label.");
+            }
+            Map<String, Object> cleaned = new LinkedHashMap<>();
+            cleaned.put("value", value);
+            cleaned.put("label", label);
+            items.add(cleaned);
+        }
+        return items;
+    }
+
+    private List<Map<String, Object>> titledItems(Object raw, String what) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<?, ?> item : listOfMaps(raw, MAX_TITLED, what)) {
+            String title = text(item, "title", "Title", 60, false);
+            if (title == null) {
+                throw bad("Each of your " + what + " needs a title.");
+            }
+            Map<String, Object> cleaned = new LinkedHashMap<>();
+            cleaned.put("title", title);
+            put(cleaned, "description", text(item, "description", "Description", 240, false));
+            items.add(cleaned);
+        }
+        return items;
     }
 
     private List<Map<String, Object>> services(Object raw) {
@@ -75,6 +126,57 @@ public class SectionContentValidator {
             items.add(cleaned);
         }
         return items;
+    }
+
+    private List<Map<String, Object>> testimonials(Object raw) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<?, ?> item : listOfMaps(raw, 6, "reviews")) {
+            String quote = text(item, "quote", "Review", 300, false);
+            if (quote == null) {
+                throw bad("Each review needs some text.");
+            }
+            Map<String, Object> cleaned = new LinkedHashMap<>();
+            cleaned.put("quote", quote);
+            put(cleaned, "name", text(item, "name", "Customer name", 80, false));
+            items.add(cleaned);
+        }
+        return items;
+    }
+
+    private List<Map<String, Object>> questions(Object raw) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<?, ?> item : listOfMaps(raw, MAX_ITEMS, "questions")) {
+            String question = text(item, "question", "Question", 120, false);
+            String answer = text(item, "answer", "Answer", 500, false);
+            if (question == null || answer == null) {
+                throw bad("Each question needs an answer.");
+            }
+            Map<String, Object> cleaned = new LinkedHashMap<>();
+            cleaned.put("question", question);
+            cleaned.put("answer", answer);
+            items.add(cleaned);
+        }
+        return items;
+    }
+
+    private List<Map<?, ?>> listOfMaps(Object raw, int max, String what) {
+        List<Map<?, ?>> out = new ArrayList<>();
+        if (raw == null) {
+            return out;
+        }
+        if (!(raw instanceof List<?> list)) {
+            throw bad("Please check your " + what + ".");
+        }
+        if (list.size() > max) {
+            throw bad("You can add up to " + max + " " + what + ".");
+        }
+        for (Object element : list) {
+            if (!(element instanceof Map<?, ?> m)) {
+                throw bad("Please check your " + what + ".");
+            }
+            out.add(m);
+        }
+        return out;
     }
 
     private List<String> images(Object raw, Predicate<UUID> ownsAsset) {

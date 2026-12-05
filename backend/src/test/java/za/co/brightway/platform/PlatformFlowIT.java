@@ -65,7 +65,8 @@ class PlatformFlowIT {
                 "password", "correct-horse-battery",
                 "businessName", "Thandi's Salon " + UUID.randomUUID(),
                 "businessCategory", "SALON",
-                "whatsappNumber", "072 123 4567");
+                "whatsappNumber", "072 123 4567",
+                "acceptTerms", true);
         ResponseEntity<Map> regResp = rest.postForEntity("/api/v1/auth/register",
                 new HttpEntity<>(reg, headers), Map.class);
         assertThat(regResp.getStatusCode().value()).isEqualTo(200);
@@ -174,7 +175,8 @@ class PlatformFlowIT {
                 "fullName", "Test",
                 "password", "correct-horse-battery",
                 "businessName", "Bad Phone Ltd",
-                "businessCategory", "OTHER");
+                "businessCategory", "OTHER",
+                "acceptTerms", true);
         ResponseEntity<Map> resp = rest.postForEntity("/api/v1/auth/register",
                 new HttpEntity<>(reg, headers), Map.class);
         assertThat(resp.getStatusCode().value()).isEqualTo(400);

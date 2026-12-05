@@ -137,3 +137,46 @@
 - Domain renewals are recorded but nothing renews or reminds yet.
 - `X-Forwarded-For` is trusted for rate limiting. This must be restricted to the trusted proxy before launch (Phase 7 hardening list).
 - The rate limiter is in memory and per instance.
+
+## Launch readiness: enquiries, admin portal, search basics, plan wording (in progress)
+Note: the commercial work between Phase 5 and this entry (billing, PayFast, shop, HostAfrica, AI logos, consent, multi-website) is not yet logged here.
+
+**Built**
+- **Contact form and inbox.** A new `enquiries` module uses the `enquiries` table from V5.
+  - Visitors send messages from the contact part of a published website. The form posts to the same-origin `/api/enquiry` relay, which forwards to `POST /api/v1/public/sites/{address}/enquiries`.
+  - The form has a hidden honeypot field and checks that the contact detail is an email or phone number. It is limited to 50 messages per website per day, on top of the public per-minute rate limit. Only published, unpaused websites accept messages.
+  - The owner gets an email with every visitor value HTML-escaped, a `/enquiries` inbox (statuses new, read and replied), a "Messages" nav link and a dashboard banner. Owner routes go through `TenantAccess`, so other businesses get 404.
+- **Admin portal.** A new `admin` module and the `/admin` page.
+  - Routes are under `/api/v1/admin`, with per-route roles:
+    - Support and admins search customers and pause or reinstate a website. A reason is required and the owner is emailed.
+    - Finance and admins list payments.
+    - Only admins switch feature flags, read the audit log and check it.
+  - `shared.audit.AuditLog` writes hash-chained rows to `audit_logs` in the same transaction as the action, under an advisory lock. `GET /api/v1/admin/audit/verify` walks the chain. The V5 trigger still blocks updates and deletes.
+  - Security fix: method-level role denials returned 401 (the 403 went through an error dispatch with no login). They now return 403.
+- **Search basics on every customer website.**
+  - Page title (name and area), description, canonical URL, Open Graph and Twitter preview tags, and schema.org `LocalBusiness` JSON-LD built only from facts the owner entered, with `<` escaped.
+  - Per-website `sitemap.xml` and `robots.txt`. The host router already sends customer hosts there. `robots.txt` blocks order confirmation pages, and paused or missing websites disallow everything.
+  - The platform `robots.txt` hides account pages.
+- **Plan wording.**
+  - V15 lists the contact form and "Set up so Google can find you" on Starter.
+  - It removes "Search engine settings (coming soon)" from Professional, because owners can't edit search settings.
+  - It rewords the `seo_settings` flag, which stays off and is reserved for that feature.
+  - The landing page plans match the database again. They had drifted since V10.
+
+**Verification**
+- New `EnquiryFlowIT` (2 tests) and `AdminFlowIT` (3 tests): role matrix, cross-tenant 404s, escaping in emails, honeypot, unpublished sites, suspend and reinstate reaching the public API, audit rows, chain intact, trigger refusing edits and deletes.
+- `ModuleBoundaryTest` has new rules: `enquiries` may only use site, tenancy and shared, and no module may depend on `admin`. All 11 pass, and all 46 unit tests pass.
+- Run together, `EnquiryFlowIT`, `AdminFlowIT`, `PublishingFlowIT` and `ShopFlowIT` pass (12 tests).
+- The integration test context now lifts the sign-in rate limit. All flow tests share one context and one client address, so the extra sign-ups made later classes fail depending on run order. Production still uses 10 per minute.
+- `next build`, `tsc` and `next lint` pass.
+
+**Not verified**
+- The full `mvn verify` did not complete cleanly. Another session was rebuilding `target/` during the run (`ClassNotFoundException` and "Not a managed type" for unchanged classes). Rerun it once nothing else is building.
+- Nothing was tested in a real browser: the contact form, inbox and admin page were not opened.
+- `sitemap.xml`, `robots.txt` and the preview tags were not fetched from a running server, and the preview tags were not checked with Google's or Facebook's tools.
+
+**Known limitations**
+- Staff can't reply to enquiries from the inbox. Owners reply by email or phone.
+- There is no support request queue or customer-side help request yet (PRD H2). The tables exist from V5.
+- The admin portal doesn't cover payment reconciliation, template management, plan prices or customer impersonation.
+- Customer-editable search settings (custom title, description, preview picture) are not built.

@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 import za.co.brightway.platform.identity.domain.User;
 import za.co.brightway.platform.identity.service.IdentityService;
 import za.co.brightway.platform.onboarding.service.OnboardingService;
+import za.co.brightway.platform.shared.flags.FeatureFlags;
+import za.co.brightway.platform.shared.legal.LegalVersions;
 import za.co.brightway.platform.tenancy.domain.Business;
 
 /**
@@ -24,10 +26,12 @@ public class RegistrationController {
 
     private final IdentityService identity;
     private final OnboardingService onboarding;
+    private final FeatureFlags flags;
 
-    public RegistrationController(IdentityService identity, OnboardingService onboarding) {
+    public RegistrationController(IdentityService identity, OnboardingService onboarding, FeatureFlags flags) {
         this.identity = identity;
         this.onboarding = onboarding;
+        this.flags = flags;
     }
 
     public record RegisterRequest(
@@ -37,11 +41,22 @@ public class RegistrationController {
             @NotBlank String password,
             @NotBlank String businessName,
             @NotBlank String businessCategory,
-            String whatsappNumber) {
+            String whatsappNumber,
+            boolean acceptTerms) {
     }
 
     @PostMapping("/register")
     public ResponseEntity<Map<String, String>> register(@Valid @RequestBody RegisterRequest request) {
+        if (!flags.isEnabled(FeatureFlags.SIGNUPS_OPEN)) {
+            return ResponseEntity.status(503).body(Map.of(
+                    "code", "SIGNUPS_CLOSED",
+                    "message", "We are not taking new sign-ups right now. Please try again soon."));
+        }
+        if (!request.acceptTerms()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "code", "CONSENT_REQUIRED",
+                    "message", "Please agree to the terms of service and privacy policy to create your account."));
+        }
         Business.Category category;
         try {
             category = Business.Category.valueOf(request.businessCategory().toUpperCase());
@@ -51,7 +66,8 @@ public class RegistrationController {
                     "message", "Choose the type of business you have."));
         }
         String whatsapp = request.whatsappNumber() != null ? request.whatsappNumber() : request.phone();
-        User user = identity.register(request.email(), request.phone(), request.fullName(), request.password());
+        User user = identity.register(request.email(), request.phone(), request.fullName(), request.password(),
+                LegalVersions.CURRENT);
         onboarding.createInitialBusiness(user, request.businessName(), category, whatsapp);
         return ResponseEntity.ok(Map.of(
                 "message", "We sent you a confirmation link by email. Tap it to continue.",

@@ -11,4 +11,6 @@ public interface EmailTokenRepository extends JpaRepository<EmailToken, UUID> {
 
     Optional<EmailToken> findFirstByUserIdAndPurposeAndUsedAtIsNullOrderByCreatedAtDesc(
             UUID userId, EmailToken.Purpose purpose);
+
+    java.util.List<EmailToken> findByUserIdAndPurposeAndUsedAtIsNull(UUID userId, EmailToken.Purpose purpose);
 }

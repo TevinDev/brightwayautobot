@@ -66,7 +66,7 @@ class BrandFlowIT {
                 "fullName", "Owner",
                 "password", "correct-horse-battery",
                 "businessName", "Braithwaite Interiors " + UUID.randomUUID(),
-                "businessCategory", "SALON"), json), Map.class);
+                "businessCategory", "SALON", "acceptTerms", true), json), Map.class);
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(mail, atLeastOnce()).send(anyString(), anyString(), body.capture());

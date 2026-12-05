@@ -45,6 +45,7 @@ class SiteFlowIT {
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> "jdbc:postgresql://localhost:5433/brightway_it");
+        registry.add("brightway.billing.unsubscribed-plan", () -> "STARTER"); // these tests publish without a trial
         registry.add("spring.datasource.username", () -> "brightway");
         registry.add("spring.datasource.password", () -> "brightway");
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
@@ -69,7 +70,7 @@ class SiteFlowIT {
         rest.postForEntity("/api/v1/auth/register", new HttpEntity<>(Map.of(
                 "email", email, "phone", "072 123 4567", "fullName", "Owner",
                 "password", "correct-horse-battery", "businessName", businessName,
-                "businessCategory", "SALON"), json), Map.class);
+                "businessCategory", "SALON", "acceptTerms", true), json), Map.class);
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(mail, atLeastOnce()).send(anyString(), anyString(), body.capture());
@@ -141,7 +142,7 @@ class SiteFlowIT {
         Owner owner = newOwner("Lerato Hair Studio");
         Map<String, Object> draft = createSite(owner, "salon-beauty");
         assertThat(draft.get("status")).isEqualTo("DRAFT");
-        assertThat(sections(draft)).hasSize(7);
+        assertThat(sections(draft)).hasSize(8);
         assertThat(draft.get("hasUnpublishedChanges")).isEqualTo(true);
         String subdomain = (String) draft.get("subdomain");
         assertThat(subdomain).startsWith("lerato-hair-studio");
@@ -183,8 +184,11 @@ class SiteFlowIT {
         assertThat(published.getBody().get("publishedVersion")).isEqualTo(1);
 
         Map<String, Object> snapshot = rest.getForEntity("/api/v1/public/sites/" + subdomain, Map.class).getBody();
+        // 8 template sections, minus the hidden WhatsApp section, minus the gallery: unsubscribed businesses
+        // get the Starter plan, which has no extra sections (they stay in the draft for after an upgrade).
         assertThat(sections(snapshot)).hasSize(6);
         assertThat(sections(snapshot)).noneMatch(s -> "WHATSAPP_CTA".equals(s.get("type")));
+        assertThat(sections(snapshot)).noneMatch(s -> "GALLERY".equals(s.get("type")));
         assertThat(((Map<?, ?>) sectionOfType(snapshot, "HERO").get("content")).get("headline"))
                 .isEqualTo("Braids that last <script>x</script>");
 
@@ -277,7 +281,7 @@ class SiteFlowIT {
     void crossTenantWebsiteAccessIsNotFound() {
         Owner a = newOwner("Tenant Alpha");
         Owner b = newOwner("Tenant Bravo");
-        Map<String, Object> siteA = createSite(a, "retail-clothing");
+        Map<String, Object> siteA = createSite(a, "service-business");
         String heroId = (String) sectionOfType(siteA, "HERO").get("id");
 
         assertThat(call(HttpMethod.GET, base(a), b, null).getStatusCode().value()).isEqualTo(404);
@@ -295,6 +299,37 @@ class SiteFlowIT {
                 .getStatusCode().value()).isEqualTo(400);
         List<?> templates = (List<?>) rest.exchange("/api/v1/templates", HttpMethod.GET,
                 new HttpEntity<>(owner.headers()), List.class).getBody();
-        assertThat(templates).hasSize(6);
+        assertThat(templates).hasSize(9);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void previewsShowEveryLookWithTheOwnersDetails_andCreateNothing() {
+        String name = "Preview Salon " + UUID.randomUUID().toString().substring(0, 6);
+        Owner owner = newOwner(name);
+
+        ResponseEntity<List> res = rest.exchange(base(owner) + "/previews", HttpMethod.GET,
+                new HttpEntity<>(owner.headers()), List.class);
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+        List<Map<String, Object>> previews = res.getBody();
+        assertThat(previews).hasSize(9);
+        for (Map<String, Object> p : previews) {
+            Map<String, Object> site = (Map<String, Object>) p.get("site");
+            assertThat(((Map<String, Object>) site.get("business")).get("name")).isEqualTo(name);
+            List<Map<String, Object>> sections = (List<Map<String, Object>>) ((Map<String, Object>)
+                    ((List<?>) site.get("pages")).get(0)).get("sections");
+            assertThat(sections).isNotEmpty();
+            assertThat(sections.get(0).get("type")).isEqualTo("HERO");
+        }
+        // The looks really differ in what they include
+        assertThat(previews.stream().map(p -> p.get("code")).toList()).contains("restaurant", "salon-beauty");
+
+        // Looking at previews creates no website
+        assertThat(call(HttpMethod.GET, base(owner), owner, null).getStatusCode().value()).isEqualTo(404);
+
+        // Another account cannot see this business's previews
+        Owner rival = newOwner("Rival " + UUID.randomUUID().toString().substring(0, 6));
+        assertThat(rest.exchange(base(owner) + "/previews", HttpMethod.GET,
+                new HttpEntity<>(rival.headers()), Map.class).getStatusCode().value()).isEqualTo(404);
     }
 }

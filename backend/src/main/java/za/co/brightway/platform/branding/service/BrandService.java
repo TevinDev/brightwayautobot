@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import za.co.brightway.platform.branding.ai.AiSvgValidator;
 import za.co.brightway.platform.branding.catalogue.BrandCatalogue;
 import za.co.brightway.platform.branding.domain.Asset;
 import za.co.brightway.platform.branding.domain.BrandProfile;
@@ -21,6 +22,8 @@ import za.co.brightway.platform.branding.repo.LogoTemplateRepository;
 import za.co.brightway.platform.branding.storage.StoragePort;
 import za.co.brightway.platform.branding.storage.SvgSanitiser;
 import za.co.brightway.platform.shared.error.ApiException;
+import za.co.brightway.platform.shared.entitlement.EntitlementChecker;
+import za.co.brightway.platform.shared.entitlement.Features;
 import za.co.brightway.platform.tenancy.domain.Business;
 import za.co.brightway.platform.tenancy.service.TenantAccess;
 
@@ -35,11 +38,14 @@ public class BrandService {
     private final LogoRenderer renderer;
     private final StoragePort storage;
     private final PngTranscoder png;
+    private final AiSvgValidator aiValidator;
+    private final EntitlementChecker entitlements;
 
     public BrandService(TenantAccess tenantAccess, BrandProfileRepository profiles,
                         BrandProfileVersionRepository versions, LogoTemplateRepository templates,
                         AssetRepository assets, LogoRenderer renderer, StoragePort storage,
-                        PngTranscoder png) {
+                        PngTranscoder png, AiSvgValidator aiValidator, EntitlementChecker entitlements) {
+        this.entitlements = entitlements;
         this.tenantAccess = tenantAccess;
         this.profiles = profiles;
         this.versions = versions;
@@ -48,6 +54,7 @@ public class BrandService {
         this.renderer = renderer;
         this.storage = storage;
         this.png = png;
+        this.aiValidator = aiValidator;
     }
 
     // ---- catalogues ----
@@ -65,8 +72,23 @@ public class BrandService {
         return downloadAsset(businessId, profile.getLogoAssetId(), format);
     }
 
+    /** Colour schemes this business may use: the ones suggested for its type, or all of them on paid plans. */
+    private List<BrandCatalogue.Palette> allowedPalettes(Business business) {
+        return entitlements.has(business.getId(), Features.ALL_PALETTES)
+                ? BrandCatalogue.PALETTES
+                : BrandCatalogue.palettesFor(business.getCategory().name());
+    }
+
+    private void requirePaletteAllowed(Business business, String paletteId) {
+        if (paletteId != null && allowedPalettes(business).stream().noneMatch(p -> p.id().equals(paletteId))) {
+            throw new ApiException(402, "PLAN_REQUIRED",
+                    "That colour scheme is part of the Business plan and above. Choose one of the schemes "
+                            + "suggested for you, or upgrade your plan.");
+        }
+    }
+
     public List<Map<String, Object>> palettesFor(Business business) {
-        return BrandCatalogue.palettesFor(business.getCategory().name()).stream()
+        return allowedPalettes(business).stream()
                 .map(p -> Map.<String, Object>of(
                         "id", p.id(), "name", p.name(),
                         "primary", p.primary(), "secondary", p.secondary(),
@@ -111,6 +133,7 @@ public class BrandService {
         LogoTemplate template = templates.findByCodeAndActiveTrue(templateCode)
                 .orElseThrow(() -> ApiException.badRequest("UNKNOWN_TEMPLATE",
                         "Please choose one of the logo designs offered."));
+        requirePaletteAllowed(business, paletteId);
         String svg = renderer.render(template.getSvgTemplate(), business.getName(), paletteId, fontId);
         Asset asset = storeSvg(businessId, templateCode, svg);
         return applyAndSnapshot(businessId, business, profile -> {
@@ -135,8 +158,19 @@ public class BrandService {
     }
 
     @Transactional
+    public Map<String, Object> saveGeneratedLogo(UUID businessId, String svg) {
+        Business business = tenantAccess.requireBusiness(businessId, true);
+        String safe = aiValidator.validate(svg, business.getName())
+                .orElseThrow(() -> ApiException.badRequest("INVALID_LOGO",
+                        "That logo couldn't be used. Please pick another suggestion."));
+        Asset asset = storeSvg(businessId, "ai", safe);
+        return applyAndSnapshot(businessId, business, profile -> profile.setLogo(asset.getId(), null));
+    }
+
+    @Transactional
     public Map<String, Object> updateLook(UUID businessId, String paletteId, String fontId) {
         Business business = tenantAccess.requireBusiness(businessId, true);
+        requirePaletteAllowed(business, paletteId);
         return applyAndSnapshot(businessId, business, profile ->
                 profile.applyLook(paletteId, fontId));
     }

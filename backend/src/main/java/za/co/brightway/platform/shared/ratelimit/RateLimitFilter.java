@@ -25,11 +25,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final int authLimit;
     private final int publicLimit;
+    private final boolean trustProxyHeaders;
     private final Map<String, Window> windows = new ConcurrentHashMap<>();
 
     public RateLimitFilter(AppProperties props) {
         this.authLimit = props.rateLimit() != null ? props.rateLimit().authPerMinute() : 10;
         this.publicLimit = props.rateLimit() != null ? props.rateLimit().publicPerMinute() : 60;
+        this.trustProxyHeaders = props.security() != null && props.security().trustProxyHeaders();
     }
 
     record Window(long windowStart, int count) {
@@ -75,7 +77,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private String clientKey(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
+        // X-Forwarded-For is client-controlled unless a trusted proxy (Caddy) overwrites it. Only believe it
+        // when TRUST_PROXY_HEADERS=true, which is correct only when the backend is reachable through that proxy alone.
+        String ip = trustProxyHeaders ? request.getHeader("X-Forwarded-For") : null;
         if (ip == null || ip.isBlank()) {
             ip = request.getRemoteAddr();
         } else {

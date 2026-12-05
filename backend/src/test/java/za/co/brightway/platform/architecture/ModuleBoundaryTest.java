@@ -30,7 +30,29 @@ class ModuleBoundaryTest {
         noClasses().that().resideInAPackage("..platform.shared..")
                 .should().dependOnClassesThat()
                 .resideInAnyPackage("..platform.identity..", "..platform.tenancy..",
-                        "..platform.onboarding..", "..platform.branding..", "..platform.site..")
+                        "..platform.onboarding..", "..platform.branding..", "..platform.site..",
+                        "..platform.publishing..", "..platform.billing..", "..platform.shop..",
+                        "..platform.enquiries..", "..platform.admin..")
+                .check(classes);
+    }
+
+    @Test
+    void shopMayOnlyDependOnSiteTenancyAndShared() {
+        List<String> forbidden = List.of("..platform.identity..", "..platform.onboarding..",
+                "..platform.branding..", "..platform.publishing..", "..platform.billing..", "..platform.admin..");
+        for (String pkg : forbidden) {
+            noClasses().that().resideInAPackage("..platform.shop..")
+                    .should().dependOnClassesThat().resideInAPackage(pkg)
+                    .check(classes);
+        }
+    }
+
+    @Test
+    void noModuleDependsOnShop() {
+        noClasses().that().resideInAnyPackage("..platform.identity..", "..platform.tenancy..",
+                        "..platform.onboarding..", "..platform.branding..", "..platform.site..",
+                        "..platform.publishing..", "..platform.billing..")
+                .should().dependOnClassesThat().resideInAPackage("..platform.shop..")
                 .check(classes);
     }
 
@@ -95,5 +117,24 @@ class ModuleBoundaryTest {
                     .should().dependOnClassesThat().resideInAPackage(pkg)
                     .check(classes);
         }
+    }
+
+    @Test
+    void enquiriesMayOnlyDependOnSiteTenancyAndShared() {
+        List<String> forbidden = List.of("..platform.identity..", "..platform.onboarding..",
+                "..platform.branding..", "..platform.publishing..", "..platform.billing..",
+                "..platform.shop..", "..platform.admin..");
+        for (String pkg : forbidden) {
+            noClasses().that().resideInAPackage("..platform.enquiries..")
+                    .should().dependOnClassesThat().resideInAPackage(pkg)
+                    .check(classes);
+        }
+    }
+
+    @Test
+    void noModuleDependsOnAdmin() {
+        noClasses().that().resideOutsideOfPackage("..platform.admin..")
+                .should().dependOnClassesThat().resideInAPackage("..platform.admin..")
+                .check(classes);
     }
 }

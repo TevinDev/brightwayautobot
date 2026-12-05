@@ -9,12 +9,19 @@ import {
   connectDomain,
   getMe,
   listDomains,
+  payForDomain,
   removeDomain,
-  searchDomain,
+  pointDomainAtWebsite,
+  suggestDomains,
   verifyDomain,
+  type BankDetails,
+  type DomainCheckout,
+  type DomainSuggestion,
   type DomainView,
 } from "@/lib/api";
-import { Alert, Button, Card, Field } from "@/components/ui";
+import { pickBusiness } from "@/lib/active-business";
+import { Alert, Button, Card, Field, Loading, PageHeader, StatusBadge } from "@/components/ui";
+import { TransferDetails } from "@/components/TransferDetails";
 
 type Mode = "none" | "connect" | "buy";
 
@@ -23,11 +30,16 @@ const money = (cents: number) => `R${(cents / 100).toFixed(2)}`;
 function RecordRow({ r }: { r: { purpose: string; type: string; name: string; value: string } }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="card" style={{ margin: "8px 0" }}>
+    <div className="record">
       <strong>{r.purpose}</strong>
-      <div style={{ color: "var(--ink-soft)", fontSize: ".9rem" }}>Type: {r.type}</div>
-      <div style={{ wordBreak: "break-all" }}>Name: <code>{r.name}</code></div>
-      <div style={{ wordBreak: "break-all" }}>Value: <code>{r.value}</code></div>
+      <dl className="record-grid">
+        <dt>Type</dt>
+        <dd><code>{r.type}</code></dd>
+        <dt>Name</dt>
+        <dd><code>{r.name}</code></dd>
+        <dt>Value</dt>
+        <dd><code>{r.value}</code></dd>
+      </dl>
       <Button
         variant="secondary"
         type="button"
@@ -45,6 +57,7 @@ export default function DomainPage() {
   const router = useRouter();
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [me, setMe] = useState<{ name: string; email: string }>({ name: "", email: "" });
+  const [emailOn, setEmailOn] = useState(false);
   const [items, setItems] = useState<DomainView[]>([]);
   const [testMode, setTestMode] = useState(false);
   const [mode, setMode] = useState<Mode>("none");
@@ -52,6 +65,8 @@ export default function DomainPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState<{ domain: string; available: boolean; priceCents: number } | null>(null);
+  const [suggestions, setSuggestions] = useState<DomainSuggestion[] | null>(null);
+  const [transfer, setTransfer] = useState<{ domain: string; amountCents: number; bankDetails: BankDetails } | null>(null);
   const [ready, setReady] = useState(false);
 
   const reload = useCallback(async (id: string) => {
@@ -63,18 +78,19 @@ export default function DomainPage() {
   useEffect(() => {
     (async () => {
       const user = await getMe();
-      const biz = user.businesses[0];
+      const biz = pickBusiness(user.businesses);
       if (!biz) {
         router.push("/dashboard");
         return;
       }
       setBusinessId(biz.id);
       setMe({ name: user.fullName, email: user.email });
+      setEmailOn(!!user.features?.businessEmail);
       await reload(biz.id);
       setReady(true);
     })().catch((e) => {
       if (e instanceof ApiError && e.status === 401) router.push("/login");
-      else setError(e instanceof Error ? e.message : "We couldn't load your addresses.");
+      else setError(e instanceof Error ? e.message : "We couldn't load your domains.");
     });
   }, [router, reload]);
 
@@ -100,7 +116,7 @@ export default function DomainPage() {
     run(async () => {
       await connectDomain(businessId!, name);
       setMode("none");
-    }, "Almost there. Follow the steps below to finish connecting your address.");
+    }, "Almost there. Follow the steps below to finish connecting your domain.");
   }
 
   async function onSearch(e: FormEvent<HTMLFormElement>) {
@@ -109,11 +125,12 @@ export default function DomainPage() {
     const name = String(new FormData(e.currentTarget).get("domain") ?? "");
     setBusy(true);
     setError(null);
+    setSearch(null);
     try {
-      setSearch(await searchDomain(businessId, name));
+      setSuggestions((await suggestDomains(businessId, name)).results);
     } catch (err) {
-      setSearch(null);
-      setError(err instanceof Error ? err.message : "We couldn't check that address.");
+      setSuggestions(null);
+      setError(err instanceof Error ? err.message : "We couldn't check that domain.");
     } finally {
       setBusy(false);
     }
@@ -121,55 +138,161 @@ export default function DomainPage() {
 
   function onBuy(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!search) return;
+    if (!search || !businessId) return;
     const f = new FormData(e.currentTarget);
-    run(async () => {
-      await buyDomain(businessId!, {
-        domain: search.domain,
-        registrantName: String(f.get("registrantName") ?? ""),
-        registrantEmail: String(f.get("registrantEmail") ?? ""),
-        acceptTerms: f.get("acceptTerms") === "on",
+    const text = (k: string) => String(f.get(k) ?? "");
+    setBusy(true);
+    setError(null);
+    buyDomain(businessId, {
+      domain: search.domain,
+      registrantName: text("registrantName"),
+      registrantEmail: text("registrantEmail"),
+      phone: text("phone"),
+      address: text("address"),
+      city: text("city"),
+      province: text("province"),
+      postalCode: text("postalCode"),
+      country: "ZA",
+      acceptTerms: f.get("acceptTerms") === "on",
+    })
+      .then((res) => {
+        // The domain is only registered once this payment goes through.
+        openPayment(res);
+        setMode("none");
+        setSearch(null);
+        setSuggestions(null);
+        return reload(businessId);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+        setBusy(false);
       });
-      setMode("none");
-      setSearch(null);
-    }, "Your new address is ready and connected to your website.");
+  }
+
+  /** Card checkout opens the payment page. A bank transfer shows the account and the customer's reference. */
+  function openPayment(res: DomainCheckout) {
+    if (res.manual && res.bankDetails) {
+      setTransfer({ domain: res.domain, amountCents: res.amountCents, bankDetails: res.bankDetails });
+      setBusy(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (res.checkoutUrl) {
+      window.location.href = res.checkoutUrl;
+    } else {
+      setError("We couldn't open the payment. Please try again.");
+      setBusy(false);
+    }
+  }
+
+  function onPay(domainId: string) {
+    if (!businessId) return;
+    setBusy(true);
+    setError(null);
+    payForDomain(businessId, domainId)
+      .then(openPayment)
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+        setBusy(false);
+      });
   }
 
   if (!ready) {
-    return <div className="container-narrow">{error ? <Alert kind="error">{error}</Alert> : <Card>Loading…</Card>}</div>;
+    return error ? (
+      <div className="app-page app-page-narrow">
+        <Alert kind="error">{error}</Alert>
+      </div>
+    ) : (
+      <Loading label="Loading your domains…" />
+    );
   }
 
   return (
-    <div className="container-narrow">
-      <h1 style={{ fontSize: "1.5rem" }}>My own website address</h1>
-      <p style={{ color: "var(--ink-soft)" }}>
-        Use an address like <strong>mybusiness.co.za</strong> instead of the free Brightway one.{" "}
-        <Link href="/website">Back to my website</Link>
-      </p>
+    <div className="app-page app-page-narrow">
+      <PageHeader
+        eyebrow="Domain"
+        title="My domains"
+        subtitle={
+          <>
+            Buy a domain name like <strong>mybusiness.co.za</strong> for your business email, your website, or both.
+          </>
+        }
+        actions={
+          <Link href="/website" className="btn btn-secondary">
+            Back to my website
+          </Link>
+        }
+      />
       {testMode ? (
         <Alert kind="info">
-          <strong>Test mode:</strong> buying an address is practice only for now. Nothing is bought and no money is charged.
+          <strong>Test mode:</strong> buying a domain is practice only for now. Nothing is registered and no real money is charged.
         </Alert>
       ) : null}
       {error ? <Alert kind="error">{error}</Alert> : null}
       {notice ? <Alert kind="success">{notice}</Alert> : null}
+      {transfer ? (
+        <TransferDetails
+          amountCents={transfer.amountCents}
+          bankDetails={transfer.bankDetails}
+          whatHappens={`We register ${transfer.domain} in your name as soon as the money reflects in our account, usually within one working day. We hold the name for you for 7 days.`}
+          onClose={() => setTransfer(null)}
+        />
+      ) : null}
 
       {items.map((d) => (
         <Card key={d.id}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <h3 style={{ margin: 0 }}>{d.domain}</h3>
-            <span className={`save-pill ${d.status === "FAILED" ? "error" : ""}`}>{d.statusLabel}</span>
+            <StatusBadge tone={d.status === "ACTIVE" ? "ok" : d.status === "FAILED" ? "error" : "warn"}>{d.statusLabel}</StatusBadge>
           </div>
-          {d.origin === "PURCHASED" ? (
+          {d.status === "AWAITING_PAYMENT" ? (
+            <>
+              <p>
+                Pay {d.priceCents != null ? money(d.priceCents) : ""} for the first year and we register {d.domain} in
+                your name.
+              </p>
+              <Button disabled={busy} onClick={() => onPay(d.id)}>
+                {busy ? "Opening payment…" : "Pay now"}
+              </Button>{" "}
+            </>
+          ) : null}
+          {d.status === "REGISTERING" ? (
+            <Alert kind="info">
+              {d.message ?? "We are setting up your domain. This can take a few minutes."}{" "}
+              <button type="button" className="btn btn-ghost" onClick={() => businessId && reload(businessId)}>
+                Refresh
+              </button>
+            </Alert>
+          ) : null}
+          {d.origin === "PURCHASED" && d.status === "ACTIVE" ? (
             <p>
-              Registered in the name of <strong>{d.registrantName}</strong>. You own this address.
+              Registered in the name of <strong>{d.registrantName}</strong>. You own this domain.
               {d.expiresAt ? ` Renews on ${new Date(d.expiresAt).toLocaleDateString("en-ZA")}.` : ""}
             </p>
+          ) : null}
+          {d.status === "ACTIVE" && d.hasWebsite === false ? (
+            <>
+              <p>
+                {emailOn ? (
+                  <>
+                    This domain isn&apos;t showing a website. You can set up{" "}
+                    <Link href="/email">business email</Link> on it, or use it for your website.
+                  </>
+                ) : (
+                  <>This domain isn&apos;t showing a website yet. You can use it for your website.</>
+                )}
+              </p>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => run(() => pointDomainAtWebsite(businessId!, d.id), `${d.domain} now shows your website.`)}
+              >
+                Use for my website
+              </Button>{" "}
+            </>
           ) : null}
           {d.status !== "ACTIVE" && d.records ? (
             <>
               <p>
-                Log in where you bought your address and add these details. This can take a few hours to start working.
+                Log in where you bought your domain and add these details. This can take a few hours to start working.
                 Stuck? <a href="https://wa.me/27000000000">Message us on WhatsApp</a> and we will do it with you.
               </p>
               {d.records.map((r) => (
@@ -178,42 +301,53 @@ export default function DomainPage() {
               {d.note ? <p className="field-help">{d.note}</p> : null}
               {d.message ? <Alert kind="info">{d.message}</Alert> : null}
               <Button disabled={busy} onClick={() => run(() => verifyDomain(businessId!, d.id), undefined)}>
-                {busy ? "Checking…" : "Check my address now"}
+                {busy ? "Checking…" : "Check my domain now"}
               </Button>{" "}
             </>
           ) : null}
+          {d.status === "REGISTERING" ? null : (
           <Button
             variant="ghost"
             disabled={busy}
             onClick={() => {
-              if (window.confirm(`Disconnect ${d.domain} from your website?`)) {
-                run(() => removeDomain(businessId!, d.id), "That address is disconnected.");
+              if (window.confirm(d.status === "AWAITING_PAYMENT" ? `Cancel buying ${d.domain}?` : d.hasWebsite === false ? `Remove ${d.domain} from your account?` : `Disconnect ${d.domain} from your website?`)) {
+                run(() => removeDomain(businessId!, d.id), "That domain is disconnected.");
               }
             }}
           >
-            Disconnect
+            {d.status === "AWAITING_PAYMENT" ? "Cancel" : d.hasWebsite === false ? "Remove" : "Disconnect"}
           </Button>
+          )}
         </Card>
       ))}
 
-      {items.length === 0 && mode === "none" ? (
-        <Card>
-          <p>You are using your free Brightway address. Want your own?</p>
-        </Card>
-      ) : null}
-
       {mode === "none" ? (
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <Button className="btn-lg" onClick={() => setMode("connect")}>I already have an address</Button>
-          <Button className="btn-lg" variant="secondary" onClick={() => setMode("buy")}>I want a new address</Button>
-        </div>
+        <>
+          {items.length === 0 ? (
+            <p className="section-intro">Want your own domain name? Choose an option below.</p>
+          ) : (
+            <p className="section-intro">Add another domain</p>
+          )}
+          <div className="option-grid">
+            <button type="button" className="option-card" onClick={() => setMode("connect")}>
+              <span className="option-title">I already have a domain</span>
+              <span className="option-text">Connect a domain you bought somewhere else. We show you exactly what to add.</span>
+              <span className="option-cta">Connect my domain →</span>
+            </button>
+            <button type="button" className="option-card" onClick={() => setMode("buy")}>
+              <span className="option-title">I want a new domain</span>
+              <span className="option-text">Search for a name and we register it in your name. You always own it.</span>
+              <span className="option-cta">Find a domain →</span>
+            </button>
+          </div>
+        </>
       ) : null}
 
       {mode === "connect" ? (
         <Card>
-          <h3>Connect the address you already own</h3>
+          <h3>Connect the domain you already own</h3>
           <form onSubmit={onConnect}>
-            <Field label="Your address" name="domain" id="connect-domain" placeholder="mybusiness.co.za" required />
+            <Field label="Your domain name" name="domain" id="connect-domain" placeholder="mybusiness.co.za" required />
             <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Continue"}</Button>{" "}
             <Button type="button" variant="ghost" onClick={() => setMode("none")}>Cancel</Button>
           </form>
@@ -222,31 +356,68 @@ export default function DomainPage() {
 
       {mode === "buy" ? (
         <Card>
-          <h3>Find a new address</h3>
+          <h3>Find a new domain</h3>
           <form onSubmit={onSearch}>
-            <Field label="What would you like?" name="domain" id="buy-domain" placeholder="mybusiness.co.za" required />
-            <Button type="submit" variant="secondary" disabled={busy}>Check if it is free</Button>
+            <Field label="Type the name you want" name="domain" id="buy-domain" placeholder="mybusiness" required />
+            <Button type="submit" variant="secondary" disabled={busy}>{busy ? "Searching…" : "Search"}</Button>
           </form>
-          {search && !search.available ? <Alert kind="error">Sorry, {search.domain} is not available. Try another.</Alert> : null}
+          {suggestions && suggestions.length === 0 ? (
+            <Alert kind="error">We couldn&apos;t find any options for that name. Try another.</Alert>
+          ) : null}
+          {suggestions && suggestions.length > 0 ? (
+            <div className="domain-grid" role="list">
+              {suggestions.map((s) => {
+                const dot = s.domain.indexOf(".");
+                const selected = search?.domain === s.domain;
+                return (
+                  <button
+                    key={s.domain}
+                    type="button"
+                    role="listitem"
+                    className={`domain-card${selected ? " selected" : ""}${s.available ? "" : " taken"}`}
+                    disabled={!s.available}
+                    onClick={() => setSearch({ domain: s.domain, available: true, priceCents: s.priceCents })}
+                  >
+                    <span className="domain-name">
+                      {s.domain.slice(0, dot)}
+                      <strong>{s.domain.slice(dot)}</strong>
+                    </span>
+                    {s.available ? (
+                      <span className="domain-price">
+                        {money(s.priceCents)}
+                      </span>
+                    ) : (
+                      <span className="domain-price">Taken</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           {search?.available ? (
             <form onSubmit={onBuy} style={{ marginTop: 16 }}>
               <Alert kind="success">
                 {search.domain} is free: {money(search.priceCents)} for the first year.
               </Alert>
               <p className="field-help">
-                The address is registered in <strong>your</strong> name, so you always own it.
+                The domain is registered in <strong>your</strong> name, so you always own it.
               </p>
               <Field label="Owner's full name" name="registrantName" id="reg-name" defaultValue={me.name} required />
               <Field label="Owner's email" name="registrantEmail" id="reg-email" type="email" defaultValue={me.email} required />
+              <Field label="Owner's phone number" name="phone" id="reg-phone" type="tel" placeholder="072 123 4567" required />
+              <Field label="Street address" name="address" id="reg-address" required />
+              <Field label="Town or city" name="city" id="reg-city" required />
+              <Field label="Province" name="province" id="reg-province" placeholder="Gauteng" required />
+              <Field label="Postal code" name="postalCode" id="reg-postal" inputMode="numeric" required />
               <label style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "12px 0" }}>
                 <input type="checkbox" name="acceptTerms" style={{ width: 24, height: 24 }} />
-                <span>This address will be registered in my name (or my company&apos;s name).</span>
+                <span>This domain will be registered in my name (or my company&apos;s name).</span>
               </label>
-              <Button type="submit" disabled={busy}>{busy ? "Working…" : `Get ${search.domain}`}</Button>{" "}
-              <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSearch(null); }}>Cancel</Button>
+              <Button type="submit" disabled={busy}>{busy ? "Working…" : `Pay ${money(search.priceCents)} and get ${search.domain}`}</Button>{" "}
+              <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSearch(null); setSuggestions(null); }}>Cancel</Button>
             </form>
           ) : null}
-          {!search ? <Button type="button" variant="ghost" onClick={() => setMode("none")}>Cancel</Button> : null}
+          {!search ? <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSuggestions(null); }}>Cancel</Button> : null}
         </Card>
       ) : null}
     </div>

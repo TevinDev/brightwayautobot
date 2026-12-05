@@ -17,3 +17,9 @@ pgdata*/
 .DS_Store
 
 backend/var/
+
+# local database backups (contain customer data)
+backups/
+
+# Vendor module downloads, not part of the app
+/HOSTAFRICA*.zip

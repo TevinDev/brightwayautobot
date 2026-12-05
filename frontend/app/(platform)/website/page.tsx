@@ -6,12 +6,13 @@ import { useRouter } from "next/navigation";
 import {
   ApiError,
   api,
+  changeWebsiteLook,
   createWebsite,
   fetchAssetObjectUrl,
   getBusinessDetails,
   getMe,
   getWebsite,
-  listTemplates,
+  listTemplatePreviews,
   moveSection,
   publishWebsite,
   saveSection,
@@ -19,13 +20,17 @@ import {
   type BusinessDetails,
   type SectionView,
   type SiteView,
-  type TemplateInfo,
+  type TemplatePreview,
 } from "@/lib/api";
+import { pickBusiness } from "@/lib/active-business";
 import SiteRenderer from "@/components/site/SiteRenderer";
+import TemplateChooser from "@/components/site/TemplateChooser";
 import SectionEditor, { SECTION_LABELS } from "@/components/editor/SectionEditor";
 import DetailsPanel from "@/components/editor/DetailsPanel";
 import AddressPanel from "@/components/editor/AddressPanel";
-import { Alert, Button, Card } from "@/components/ui";
+import AiSiteDraft from "@/components/editor/AiSiteDraft";
+import { Alert, Button, Card, Loading, PageHeader, StatusBadge } from "@/components/ui";
+import { Icon, type IconName } from "@/components/icons";
 
 type Tab = "sections" | "details" | "address";
 type SaveState = "saved" | "pending" | "saving" | "error";
@@ -69,7 +74,7 @@ export default function WebsiteEditorPage() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [site, setSite] = useState<SiteView | null | undefined>(undefined); // undefined = loading, null = none yet
   const [details, setDetails] = useState<BusinessDetails | null>(null);
-  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [previews, setPreviews] = useState<TemplatePreview[]>([]);
   const [category, setCategory] = useState("");
 
   const [tab, setTab] = useState<Tab>("sections");
@@ -79,6 +84,7 @@ export default function WebsiteEditorPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
+  const [changingLook, setChangingLook] = useState(false);
 
   const [drafts, setDrafts] = useState<Record<string, Record<string, unknown>>>({});
   const [sectionErrors, setSectionErrors] = useState<Record<string, string>>({});
@@ -94,20 +100,17 @@ export default function WebsiteEditorPage() {
   useEffect(() => {
     (async () => {
       const me = await getMe();
-      const biz = me.businesses[0];
+      const biz = pickBusiness(me.businesses);
       if (!biz) {
         router.push("/dashboard");
         return;
       }
       setBusinessId(biz.id);
       setCategory(biz.category);
-      const [existing, info, tpl] = await Promise.all([
-        getWebsite(biz.id),
-        getBusinessDetails(biz.id),
-        listTemplates(),
-      ]);
+      const [existing, info] = await Promise.all([getWebsite(biz.id), getBusinessDetails(biz.id)]);
       setDetails(info);
-      setTemplates(tpl);
+      // Only a website that doesn't exist yet needs the list of looks to choose from.
+      if (!existing) setPreviews(await listTemplatePreviews(biz.id));
       setSite(existing);
       if (existing) {
         setSelected(existing.pages[0]?.sections[0]?.id ?? null);
@@ -236,6 +239,34 @@ export default function WebsiteEditorPage() {
     }
   }
 
+  async function openChangeLook() {
+    if (!businessId) return;
+    setError(null);
+    try {
+      setPreviews(await listTemplatePreviews(businessId)); // fresh, so locked and current are right
+      setChangingLook(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "We couldn't load the looks.");
+    }
+  }
+
+  async function changeLook(code: string) {
+    if (!businessId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await changeWebsiteLook(businessId, code);
+      setSite(updated);
+      setSelected(updated.pages[0]?.sections[0]?.id ?? null);
+      setChangingLook(false);
+      setNotice("Your look has changed. Your words and pictures came with you. Publish when you're happy.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "We couldn't change your look.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleVisible(section: SectionView) {
     if (!businessId) return;
     try {
@@ -328,31 +359,31 @@ export default function WebsiteEditorPage() {
 
   // ---- render ----
   if (error && site === undefined) {
-    return <div className="container-narrow"><Alert kind="error">{error}</Alert></div>;
+    return (
+      <div className="app-page app-page-narrow">
+        <Alert kind="error">{error}</Alert>
+      </div>
+    );
   }
   if (site === undefined || !businessId) {
-    return <div className="container-narrow"><Card>Loading your website…</Card></div>;
+    return <Loading label="Loading your website…" />;
   }
 
   if (site === null) {
-    const suggested = templates.filter((t) => t.categories.includes(category));
-    const others = templates.filter((t) => !t.categories.includes(category));
     return (
-      <div className="container">
-        <h1 style={{ fontSize: "1.5rem" }}>Choose how your website looks</h1>
-        <p style={{ color: "var(--ink-soft)" }}>
-          We fill it in with your business details, logo and colours. You can change everything afterwards.
+      <div className="app-page app-page-wide">
+        <PageHeader
+          eyebrow="Website"
+          title="Choose how your website looks"
+          subtitle="Each look below is filled in with your own name, details, logo and colours. Tap one to see it full size."
+        />
+        <p className="choose-note">
+          Pick the look that suits you best. You can switch to another look later and keep your words and pictures.
+          Some looks are part of higher plans and are marked with the plan they come with.
         </p>
         {error ? <Alert kind="error">{error}</Alert> : null}
-        {[...suggested, ...others].map((t) => (
-          <div className="card" key={t.code} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <h3 style={{ margin: 0 }}>{t.name}</h3>
-              {suggested.includes(t) ? <span className="save-pill">Recommended for your business</span> : null}
-            </div>
-            <Button onClick={() => chooseTemplate(t.code)} disabled={busy}>Use this look</Button>
-          </div>
-        ))}
+        <TemplateChooser businessId={businessId} category={category} previews={previews} busy={busy}
+          onChoose={chooseTemplate} />
       </div>
     );
   }
@@ -362,85 +393,205 @@ export default function WebsiteEditorPage() {
   const live = site.status === "PUBLISHED";
   const pillText = { saved: "All changes saved", pending: "Saving soon…", saving: "Saving…", error: "Couldn't save yet" }[saveState];
 
+  const address = `${site.subdomain}.brightwaydigital.co.za`;
+  const TABS: [Tab, string, IconName][] = [
+    ["sections", "Make it yours", "layers"],
+    ["details", "My details", "user"],
+    ["address", "My domain", "globe"],
+  ];
+
   return (
-    <div className="container" style={{ maxWidth: 1200 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <h1 style={{ fontSize: "1.5rem", margin: "8px 0" }}>My website</h1>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span className={`save-pill ${saveState === "error" ? "error" : ""}`} aria-live="polite">{pillText}</span>
-          <Link href="/dashboard" className="btn btn-ghost" style={{ textDecoration: "none" }}>Back to dashboard</Link>
+    <div className="app-page app-page-wide editor-page">
+      <header className="editor-bar">
+        <div className="editor-bar-main">
+          <span className="page-eyebrow">Website</span>
+          <div className="editor-bar-title">
+            <h1 className="page-title">My website</h1>
+            <StatusBadge tone={live ? "ok" : "neutral"}>{live ? "Live" : "Not published yet"}</StatusBadge>
+          </div>
+          <p className="editor-bar-meta">
+            {live ? (
+              <Link href={`/site/${site.subdomain}`} target="_blank" className="editor-bar-link">
+                {address} <Icon name="external" size={15} />
+              </Link>
+            ) : (
+              <span>{address}</span>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{site.template.name} look</span>
+          </p>
+        </div>
+        <div className="editor-bar-actions">
+          <span className={`save-state save-${saveState}`} aria-live="polite">
+            <span className="save-dot" aria-hidden="true" />
+            {pillText}
+          </span>
+          <Button variant="secondary" onClick={openChangeLook} disabled={busy}>Change look</Button>
           <Button onClick={() => setConfirmPublish(true)} disabled={busy}>
             {live ? "Publish my changes" : "Publish my website"}
           </Button>
         </div>
-      </div>
+        {live ? (
+          <div className="editor-bar-strip">
+            <span>
+              {site.hasUnpublishedChanges
+                ? "You have changes that visitors can't see yet. Publish them when you're ready."
+                : "Visitors see the latest version of your website."}
+            </span>
+            <button type="button" className="link-button editor-offline" onClick={takeOffline} disabled={busy}>
+              Take it offline
+            </button>
+          </div>
+        ) : null}
+      </header>
 
       {error ? <Alert kind="error">{error}</Alert> : null}
       {notice ? <Alert kind="success">{notice}</Alert> : null}
 
-      {live ? (
-        <Alert kind="info">
-          Your website is live.{" "}
-          <Link href={`/site/${site.subdomain}`} target="_blank">View my website</Link>
-          {site.hasUnpublishedChanges ? " You have changes that are not published yet." : ""}{" "}
-          <button type="button" className="btn btn-ghost" onClick={takeOffline} disabled={busy}>Take it offline</button>
+      {site.design && !site.design.allowed ? (
+        <Alert kind="error">
+          Your plan doesn&apos;t include the {site.template.name} look (it&apos;s part of the {site.design.requiredPlan} plan
+          and above). {live ? "Your website stays online as it is, but you can't publish new changes until " : "You can't publish until "}
+          you switch to a look in your plan or <Link href="/billing">upgrade your plan</Link>.{" "}
+          <button type="button" className="btn btn-ghost" onClick={openChangeLook}>Change look</button>
         </Alert>
       ) : null}
 
       {confirmPublish ? (
-        <Card>
-          <h3>Ready to {live ? "publish your changes" : "go live"}?</h3>
-          <p>
-            Visitors will see your website at <strong>{site.subdomain}.brightwaydigital.co.za</strong>.
-            You can keep editing afterwards and publish again whenever you like.
-          </p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Button onClick={publish} disabled={busy}>{busy ? "Publishing…" : "Yes, publish"}</Button>
-            <Button variant="secondary" onClick={() => setConfirmPublish(false)}>Not yet</Button>
+        <section className="publish-confirm" aria-labelledby="publish-title">
+          <span className="publish-icon"><Icon name="website" size={22} /></span>
+          <div className="publish-text">
+            <h2 id="publish-title">Ready to {live ? "publish your changes" : "go live"}?</h2>
+            <p>
+              Visitors will see your website at <strong>{address}</strong>. You can keep editing afterwards and publish
+              again whenever you like.
+            </p>
           </div>
-        </Card>
+          <div className="publish-actions">
+            <Button variant="secondary" onClick={() => setConfirmPublish(false)}>Not yet</Button>
+            <Button onClick={publish} disabled={busy}>{busy ? "Publishing…" : "Yes, publish"}</Button>
+          </div>
+        </section>
+      ) : null}
+
+      {changingLook ? (
+        <section className="panel look-panel">
+          <div className="panel-head">
+            <h2 className="panel-title">Change your look</h2>
+            <Button variant="ghost" onClick={() => setChangingLook(false)}>Close</Button>
+          </div>
+          <p className="panel-text">
+            Your words, pictures and colours come with you. Parts the new look doesn&apos;t have are hidden, not deleted,
+            so switching back brings them back.
+          </p>
+          <TemplateChooser businessId={businessId} category={category} previews={previews} busy={busy}
+            mode="change" onChoose={changeLook} />
+        </section>
       ) : null}
 
       <div className="editor-layout">
-        <div>
-          <div className="tabs" role="tablist">
-            {([["sections", "Make it yours"], ["details", "My details"], ["address", "My website address"]] as [Tab, string][]).map(([key, label]) => (
-              <button key={key} role="tab" aria-selected={tab === key} className={`tab ${tab === key ? "active" : ""}`}
-                onClick={() => setTab(key)}>{label}</button>
+        <div className="editor-side">
+          <div className="segmented" role="tablist" aria-label="What to change">
+            {TABS.map(([key, label, icon]) => (
+              <button key={key} type="button" role="tab" aria-selected={tab === key}
+                className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+                <Icon name={icon} size={17} />
+                <span>{label}</span>
+              </button>
             ))}
           </div>
 
+          {tab === "sections" && businessId ? (
+            <AiSiteDraft
+              businessId={businessId}
+              sections={sections}
+              defaultOpen={!live}
+              onApplied={(saved) => {
+                // The saved words replace any older unsaved edits to the same parts.
+                for (const s of saved) {
+                  clearTimeout(timers.current[s.id]);
+                  delete timers.current[s.id];
+                  localStorage.removeItem(backupKey(s.id));
+                }
+                const ids = new Set(saved.map((s) => s.id));
+                setDrafts((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !ids.has(k))));
+                setSectionErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !ids.has(k))));
+                setSite((cur) =>
+                  cur
+                    ? {
+                        ...cur,
+                        hasUnpublishedChanges: true,
+                        pages: cur.pages.map((p) => ({
+                          ...p,
+                          sections: p.sections.map((x) => saved.find((s) => s.id === x.id) ?? x),
+                        })),
+                      }
+                    : cur,
+                );
+                setNotice("Your new words are in. Have a look, change anything you like, then publish.");
+              }}
+            />
+          ) : null}
+
           {tab === "sections" && (
-            <Card>
-              <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>
-                Tap a part of your page to change it. Your changes save by themselves.
+            <section className="panel sections-panel" aria-labelledby="sections-title">
+              <div className="panel-head">
+                <h2 className="panel-title" id="sections-title">Parts of your page</h2>
+                <span className="panel-meta">{sections.length} parts</span>
+              </div>
+              <p className="panel-text">
+                Open a part to change its words and pictures. Changes save by themselves.
                 Want other colours? <Link href="/brand">Change my colours and logo</Link>.
               </p>
-              {sections.map((s, i) => (
-                <div className="section-row" key={s.id}>
-                  <div className="grow">
-                    {SECTION_LABELS[s.type] ?? s.type}
-                    {!s.visible ? <div className="muted">Hidden from your website</div> : null}
-                  </div>
-                  <Button variant="ghost" aria-label="Move up" disabled={i === 0} onClick={() => move(s.id, "UP")}>↑</Button>
-                  <Button variant="ghost" aria-label="Move down" disabled={i === sections.length - 1} onClick={() => move(s.id, "DOWN")}>↓</Button>
-                  <Button variant="ghost" onClick={() => toggleVisible(s)}>{s.visible ? "Hide" : "Show"}</Button>
-                  <Button variant={selected === s.id ? "primary" : "secondary"} onClick={() => setSelected(s.id)}>Change</Button>
-                </div>
-              ))}
-              {selectedSection ? (
-                <div style={{ marginTop: 20 }}>
-                  <SectionEditor
-                    key={selectedSection.id}
-                    section={selectedSection}
-                    businessId={businessId}
-                    imageUrl={imageUrl}
-                    error={sectionErrors[selectedSection.id]}
-                    onChange={(content) => editSection(selectedSection.id, content)}
-                  />
-                </div>
-              ) : null}
-            </Card>
+              <ol className="sec-list">
+                {sections.map((s, i) => {
+                  const label = SECTION_LABELS[s.type] ?? s.type;
+                  const open = selected === s.id;
+                  return (
+                    <li key={s.id} className={`sec-item ${open ? "open" : ""} ${s.visible ? "" : "hidden-part"} ${sectionErrors[s.id] ? "has-error" : ""}`}>
+                      <div className="sec-row" id={`section-${s.id}`}>
+                        <button
+                          type="button"
+                          className="sec-toggle"
+                          aria-expanded={open}
+                          onClick={() => setSelected(open ? null : s.id)}
+                        >
+                          <span className="sec-num" aria-hidden="true">{i + 1}</span>
+                          <span className="sec-label">
+                            <strong>{label}</strong>
+                            {!s.visible ? <small>Hidden from your website</small> : sectionErrors[s.id] ? <small className="sec-error">Needs a fix</small> : null}
+                          </span>
+                          <span className="sec-open" aria-hidden="true">{open ? "Done" : "Edit"}</span>
+                        </button>
+                        <div className="sec-tools">
+                          <button type="button" className="icon-btn" aria-label={`Move ${label} up`} disabled={i === 0} onClick={() => move(s.id, "UP")}>
+                            <Icon name="up" size={17} />
+                          </button>
+                          <button type="button" className="icon-btn" aria-label={`Move ${label} down`} disabled={i === sections.length - 1} onClick={() => move(s.id, "DOWN")}>
+                            <Icon name="down" size={17} />
+                          </button>
+                          <button type="button" className="icon-btn" aria-label={s.visible ? `Hide ${label}` : `Show ${label}`} aria-pressed={!s.visible} onClick={() => toggleVisible(s)}>
+                            <Icon name={s.visible ? "eye" : "eyeOff"} size={17} />
+                          </button>
+                        </div>
+                      </div>
+                      {open && selectedSection && selectedSection.id === s.id ? (
+                        <div className="sec-body">
+                          <SectionEditor
+                            key={selectedSection.id}
+                            section={selectedSection}
+                            businessId={businessId}
+                            imageUrl={imageUrl}
+                            error={sectionErrors[selectedSection.id]}
+                            onChange={(content) => editSection(selectedSection.id, content)}
+                          />
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
           )}
 
           {tab === "details" && details ? (
@@ -467,14 +618,37 @@ export default function WebsiteEditorPage() {
           )}
         </div>
 
-        <div>
-          <div className="tabs">
-            <button className={`tab ${view === "phone" ? "active" : ""}`} onClick={() => setView("phone")}>On a phone</button>
-            <button className={`tab ${view === "desktop" ? "active" : ""}`} onClick={() => setView("desktop")}>On a computer</button>
+        <div className="editor-preview">
+          <div className="editor-preview-head">
+            <span className="editor-preview-title">Preview</span>
+            <div className="segmented segmented-sm" role="group" aria-label="Preview size">
+              <button type="button" aria-pressed={view === "phone"} className={view === "phone" ? "active" : ""} onClick={() => setView("phone")}>
+                <Icon name="phone" size={16} /> <span>Phone</span>
+              </button>
+              <button type="button" aria-pressed={view === "desktop"} className={view === "desktop" ? "active" : ""} onClick={() => setView("desktop")}>
+                <Icon name="desktop" size={16} /> <span>Computer</span>
+              </button>
+            </div>
           </div>
-          <div className={`preview-frame ${view === "phone" ? "mobile" : ""}`}>
-            {previewSite ? <SiteRenderer site={previewSite} imageUrl={imageUrl} mode="edit" /> : null}
-          </div>
+          {view === "phone" ? (
+            <div className="device-phone">
+              <span className="device-notch" aria-hidden="true" />
+              <div className="device-screen">
+                {previewSite ? <SiteRenderer site={previewSite} imageUrl={imageUrl} mode="edit" /> : null}
+              </div>
+            </div>
+          ) : (
+            <div className="device-browser">
+              <div className="dash-browser-bar" aria-hidden="true">
+                <i /><i /><i />
+                <span>{address}</span>
+              </div>
+              <div className="device-screen device-screen-wide">
+                {previewSite ? <SiteRenderer site={previewSite} imageUrl={imageUrl} mode="edit" /> : null}
+              </div>
+            </div>
+          )}
+          <p className="editor-preview-note">This is how your website looks with your latest changes, before you publish.</p>
         </div>
       </div>
     </div>

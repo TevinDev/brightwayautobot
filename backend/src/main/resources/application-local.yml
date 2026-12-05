@@ -1,0 +1,5 @@
+# Local development profile. Activate with: mvn spring-boot:run -Dspring-boot.run.profiles=local
+# Loads the git-ignored .env at the repo root (relative to backend/, where you run mvn).
+spring:
+  config:
+    import: optional:file:../.env[.properties]

@@ -14,20 +14,23 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import za.co.brightway.platform.identity.service.IdentityService;
+import za.co.brightway.platform.shared.config.AppProperties;
 
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
     static final String REFRESH_COOKIE = "bw_refresh";
-
     private final IdentityService identity;
-
-    public AuthController(IdentityService identity) {
+    private final boolean secureCookie;
+    public AuthController(IdentityService identity, AppProperties props) {
         this.identity = identity;
+        this.secureCookie = props.security().cookieSecure();
     }
 
-    public record LoginRequest(@Email @NotBlank String email, @NotBlank String password) {
+
+
+    public record LoginRequest(@Email @NotBlank String email, @NotBlank String password, String totpCode) {
     }
 
     public record TokenRequest(@NotBlank String token) {
@@ -50,7 +53,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@RequestBody LoginRequest request, HttpServletResponse response) {
-        var tokens = identity.login(request.email(), request.password());
+        var tokens = identity.login(request.email(), request.password(), request.totpCode());
         setRefreshCookie(response, tokens.refreshToken(), tokens.refreshExpiresInSeconds());
         return ResponseEntity.ok(new AuthResponse(tokens.accessToken(), tokens.refreshExpiresInSeconds(),
                 Map.of("email", "hidden")));
@@ -87,6 +90,19 @@ public class AuthController {
                 "If that email is registered, we've sent you a reset link."));
     }
 
+    @PostMapping("/resend-verification")
+    public ResponseEntity<Map<String, String>> resendVerification(@RequestBody EmailRequest request) {
+        identity.resendVerification(request.email());
+        return ResponseEntity.ok(Map.of("message",
+                "If that email is waiting to be confirmed, we've sent a new link."));
+    }
+    /** Opened from the link sent to a new email address. Public so it works on a phone that is not signed in. */
+    @PostMapping("/confirm-email-change")
+    public ResponseEntity<Map<String, String>> confirmEmailChange(@RequestBody TokenRequest request) {
+        identity.confirmEmailChange(request.token());
+        return ResponseEntity.ok(Map.of("message", "Your new email address is confirmed. Use it the next time you log in."));
+    }
+
     @PostMapping("/reset-password")
     public ResponseEntity<Map<String, String>> resetPassword(@RequestBody ResetRequest request) {
         identity.resetPassword(request.token(), request.newPassword());
@@ -99,9 +115,15 @@ public class AuthController {
     }
 
     private void setRefreshCookie(HttpServletResponse response, String raw, long maxAgeSeconds) {
+        writeRefreshCookie(response, raw, maxAgeSeconds, secureCookie);
+    }
+
+    /** Shared with AccountController, which issues a new session after a password change. */
+    static void writeRefreshCookie(HttpServletResponse response, String raw, long maxAgeSeconds, boolean secure) {
         Cookie cookie = new Cookie(REFRESH_COOKIE, raw);
         cookie.setHttpOnly(true);
-        cookie.setSecure(false); // set true behind TLS in production (env flag in Phase 5)
+        cookie.setSecure(secure); // COOKIE_SECURE=true once the site is served over HTTPS
+        cookie.setAttribute("SameSite", "Strict");
         cookie.setPath("/api/v1/auth");
         cookie.setMaxAge((int) maxAgeSeconds);
         response.addCookie(cookie);
@@ -109,6 +131,9 @@ public class AuthController {
 
     private void clearRefreshCookie(HttpServletResponse response) {
         Cookie cookie = new Cookie(REFRESH_COOKIE, "");
+        cookie.setHttpOnly(true);
+        cookie.setSecure(secureCookie);
+        cookie.setAttribute("SameSite", "Strict");
         cookie.setPath("/api/v1/auth");
         cookie.setMaxAge(0);
         response.addCookie(cookie);

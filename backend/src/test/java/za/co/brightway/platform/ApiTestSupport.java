@@ -45,7 +45,12 @@ public abstract class ApiTestSupport {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("brightway.security.jwt-secret", () -> "integration-test-secret-key-32-bytes-ok!");
         registry.add("brightway.storage.root", () -> "./target/test-storage-" + UUID.randomUUID());
+        // Older flow tests publish without a subscription. Billing tests set their own plan rules.
+        registry.add("brightway.billing.unsubscribed-plan", () -> "STARTER");
         registry.add("brightway.publishing.base-domain", () -> "brightwaydigital.co.za");
+        // All flow tests share one application context and sign up from the same address, so the per-minute
+        // sign-in limit (10 in production) would make later test classes fail depending on run order.
+        registry.add("brightway.rate-limit.auth-per-minute", () -> "10000");
     }
 
     /** A signed-in customer: bearer token, user id, business id. */
@@ -69,7 +74,7 @@ public abstract class ApiTestSupport {
         rest.postForEntity("/api/v1/auth/register", new HttpEntity<>(Map.of(
                 "email", email, "phone", "072 123 4567", "fullName", "Owner " + email.substring(3, 9),
                 "password", "correct-horse-battery", "businessName", businessName,
-                "businessCategory", category), json), Map.class);
+                "businessCategory", category, "acceptTerms", true), json), Map.class);
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(mail, atLeastOnce()).send(anyString(), anyString(), body.capture());

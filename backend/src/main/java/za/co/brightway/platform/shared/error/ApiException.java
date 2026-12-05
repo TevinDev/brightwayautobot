@@ -19,6 +19,9 @@ public class ApiException extends RuntimeException {
         return new ApiException(401, "UNAUTHORIZED", message);
     }
 
+    public static ApiException unauthorized(String code, String message) {
+        return new ApiException(401, code, message);
+    }
     public static ApiException notFound(String message) {
         return new ApiException(404, "NOT_FOUND", message);
     }

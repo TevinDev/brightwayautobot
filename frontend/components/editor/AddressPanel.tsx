@@ -36,9 +36,9 @@ export default function AddressPanel({
     try {
       const site = await setAddress(businessId, value);
       onSaved(site.subdomain);
-      setMessage({ kind: "success", text: "Your website address is saved." });
+      setMessage({ kind: "success", text: "Your domain is saved." });
     } catch (e) {
-      setMessage({ kind: "error", text: e instanceof Error ? e.message : "We couldn't save that address." });
+      setMessage({ kind: "error", text: e instanceof Error ? e.message : "We couldn't save that domain." });
     } finally {
       setBusy(false);
     }
@@ -46,14 +46,14 @@ export default function AddressPanel({
 
   return (
     <div>
-      <h3 style={{ marginTop: 0 }}>My website address</h3>
+      <h3 style={{ marginTop: 0 }}>My domain</h3>
       <p style={{ color: "var(--ink-soft)" }}>This is what customers type to find you.</p>
       {message ? <Alert kind={message.kind}>{message.text}</Alert> : null}
       <label className="field">
-        <span className="field-label">Choose your address</span>
+        <span className="field-label">Choose your domain</span>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <input className="field-input" style={{ flex: 1, minWidth: 140 }} value={value} maxLength={31}
-            onChange={(e) => setValue(e.target.value.toLowerCase())} aria-label="Website address" />
+            onChange={(e) => setValue(e.target.value.toLowerCase())} aria-label="Domain" />
           <span>.brightwaydigital.co.za</span>
         </div>
       </label>
@@ -67,12 +67,12 @@ export default function AddressPanel({
           ) : null}
         </Alert>
       ) : null}
-      {result?.available ? <Alert kind="success">Good news, that address is free.</Alert> : null}
+      {result?.available ? <Alert kind="success">Good news, that domain is free.</Alert> : null}
       <Button type="button" onClick={save} disabled={busy || value === current || (result !== null && !result.available)}>
-        {busy ? "Saving…" : "Save this address"}
+        {busy ? "Saving…" : "Save this domain"}
       </Button>
       <p style={{ marginTop: 20 }}>
-        Want your own address, like <strong>mybusiness.co.za</strong>? <Link href="/domain">Connect or get one here</Link>.
+        Want your own domain, like <strong>mybusiness.co.za</strong>? <Link href="/domain">Connect or get one here</Link>.
       </p>
     </div>
   );

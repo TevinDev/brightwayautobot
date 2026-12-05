@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import za.co.brightway.platform.shared.error.ApiException;
+import za.co.brightway.platform.site.service.AiSiteDraftService;
 import za.co.brightway.platform.site.service.ImageFile;
 import za.co.brightway.platform.site.service.SectionUpdate;
 import za.co.brightway.platform.site.service.SiteService;
@@ -27,9 +28,11 @@ import za.co.brightway.platform.site.service.SiteService;
 public class SiteController {
 
     private final SiteService site;
+    private final AiSiteDraftService aiDrafts;
 
-    public SiteController(SiteService site) {
+    public SiteController(SiteService site, AiSiteDraftService aiDrafts) {
         this.site = site;
+        this.aiDrafts = aiDrafts;
     }
 
     public record CreateWebsiteRequest(String templateCode) {
@@ -44,6 +47,32 @@ public class SiteController {
     @GetMapping("/templates")
     public ResponseEntity<List<Map<String, Object>>> templates() {
         return ResponseEntity.ok(site.listTemplates());
+    }
+
+    /** All designs filled in with this business's own details and brand, for choosing one. Nothing is saved. */
+    @GetMapping("/businesses/{id}/website/previews")
+    public ResponseEntity<List<Map<String, Object>>> previews(@PathVariable UUID id) {
+        return ResponseEntity.ok(site.previewTemplates(id));
+    }
+
+    /** Switches the website to another look, keeping the owner's words and pictures. */
+    @PostMapping("/businesses/{id}/website/template")
+    public ResponseEntity<Map<String, Object>> changeTemplate(@PathVariable UUID id,
+                                                              @RequestBody CreateWebsiteRequest request) {
+        return ResponseEntity.ok(site.changeTemplate(id, request.templateCode()));
+    }
+
+    /** Whether the AI writer is on, and how many drafts this month's plan allows and has used. */
+    @GetMapping("/businesses/{id}/website/ai-draft")
+    public ResponseEntity<AiSiteDraftService.Status> aiDraftStatus(@PathVariable UUID id) {
+        return ResponseEntity.ok(aiDrafts.status(id));
+    }
+
+    /** Proposes words for the website from the owner's answers. Nothing is saved; the owner picks what to keep. */
+    @PostMapping("/businesses/{id}/website/ai-draft")
+    public ResponseEntity<AiSiteDraftService.Draft> aiDraft(@PathVariable UUID id,
+                                                            @RequestBody(required = false) AiSiteDraftService.DraftRequest request) {
+        return ResponseEntity.ok(aiDrafts.draft(id, request));
     }
 
     @GetMapping("/businesses/{id}/website")

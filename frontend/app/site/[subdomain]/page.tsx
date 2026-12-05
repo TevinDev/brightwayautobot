@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import type { SiteView } from "@/lib/api";
 import SiteRenderer from "@/components/site/SiteRenderer";
 import VisitBeacon from "@/components/site/VisitBeacon";
+import { loadCatalogue, siteBase } from "@/lib/shop-public";
+import { describe, localBusinessJsonLd, pageTitle, pageUrl, previewImage, requestOrigin } from "@/lib/seo";
 
 // Published websites. Reached through the host router (middleware) for real addresses,
 // and directly at /site/{address} during development.
@@ -25,9 +27,26 @@ export async function generateMetadata({ params }: { params: { subdomain: string
   const loaded = await load(params.subdomain).catch(() => ({ kind: "missing" }) as Loaded);
   if (loaded.kind === "paused") return { title: "Temporarily unavailable", robots: { index: false } };
   if (loaded.kind !== "ok") return { title: "Website not found", robots: { index: false } };
+  const site = loaded.site;
+  const title = pageTitle(site);
+  const description = describe(site);
+  const url = pageUrl(site.subdomain);
+  const image = previewImage(site);
   return {
-    title: loaded.site.business.name,
-    description: loaded.site.business.description ?? `Welcome to ${loaded.site.business.name}`,
+    metadataBase: new URL(requestOrigin()),
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: "website",
+      siteName: site.business.name,
+      title,
+      description,
+      url,
+      locale: "en_ZA",
+      ...(image ? { images: [{ url: image }] } : {}),
+    },
+    twitter: { card: image ? "summary_large_image" : "summary", title, description, ...(image ? { images: [image] } : {}) },
   };
 }
 
@@ -47,10 +66,17 @@ export default async function PublishedSitePage({ params }: { params: { subdomai
   const site = loaded.site;
   const imageUrl = (assetId: string) =>
     `${API}/api/v1/public/sites/${encodeURIComponent(site.subdomain)}/images/${assetId}`;
+  const shop = await loadCatalogue(site.subdomain);
+  const shopHref = shop ? `${siteBase(site.subdomain)}/shop` : undefined;
 
   return (
     <>
-      <SiteRenderer site={site} imageUrl={imageUrl} mode="live" />
+      <script
+        type="application/ld+json"
+        // Built from the owner's facts with "<" escaped, so it cannot break out of the tag.
+        dangerouslySetInnerHTML={{ __html: localBusinessJsonLd(site, pageUrl(site.subdomain)) }}
+      />
+      <SiteRenderer site={site} imageUrl={imageUrl} mode="live" shopHref={shopHref} />
       <VisitBeacon subdomain={site.subdomain} />
     </>
   );

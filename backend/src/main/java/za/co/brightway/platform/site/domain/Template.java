@@ -18,6 +18,7 @@ public class Template {
     private String name;
     private String categories;
     private boolean active;
+    private String tier;
     private Instant createdAt;
 
     protected Template() {
@@ -50,6 +51,10 @@ public class Template {
 
     public boolean isActive() {
         return active;
+    }
+
+    public DesignTier getTier() {
+        return DesignTier.of(tier);
     }
 
     public boolean appliesTo(String category) {

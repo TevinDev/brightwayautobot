@@ -54,13 +54,13 @@ class PublishingFlowIT extends ApiTestSupport {
         // a website must exist first
         assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/connect", owner, Map.of("domain", domain))))
                 .isEqualTo(400);
-        Map<String, Object> site = createAndPublishSite(owner, "professional-services");
+        Map<String, Object> site = createAndPublishSite(owner, "service-business");
         String subdomain = (String) site.get("subdomain");
 
         Map<String, Object> pending = connect(owner, "https://" + domain.toUpperCase() + "/");
         assertThat(pending.get("domain")).isEqualTo(domain);
         assertThat(pending.get("status")).isEqualTo("PENDING_VERIFICATION");
-        assertThat(pending.get("statusLabel")).isEqualTo("Waiting for your address details");
+        assertThat(pending.get("statusLabel")).isEqualTo("Waiting for your domain details");
         List<Map<String, Object>> records = (List<Map<String, Object>>) pending.get("records");
         assertThat(records).hasSize(2);
         assertThat(records.get(0).get("type")).isEqualTo("TXT");
@@ -149,35 +149,74 @@ class PublishingFlowIT extends ApiTestSupport {
                 owner, null).getBody();
         assertThat(taken.get("available")).isEqualTo(false);
 
-        Map<String, Object> request = Map.of("domain", domain, "registrantName", "Thandi Mokoena",
-                "registrantEmail", "thandi@example.co.za", "acceptTerms", true);
+        Map<String, Object> request = Map.ofEntries(Map.entry("domain", domain),
+                Map.entry("registrantName", "Thandi Mokoena"), Map.entry("registrantEmail", "thandi@example.co.za"),
+                Map.entry("phone", "072 123 4567"), Map.entry("address", "12 Long Street"),
+                Map.entry("city", "Cape Town"), Map.entry("province", "Western Cape"),
+                Map.entry("postalCode", "8001"), Map.entry("acceptTerms", true));
 
-        // terms, name and email are required: the customer is the legal registrant
+        // terms, name, email and contact details are required: the customer is the legal registrant
         assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner,
                 Map.of("domain", domain, "registrantName", "Thandi", "registrantEmail", "thandi@example.co.za")))).isEqualTo(400);
-        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner,
-                Map.of("domain", domain, "registrantName", " ", "registrantEmail", "thandi@example.co.za", "acceptTerms", true))))
-                .isEqualTo(400);
-        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner,
-                Map.of("domain", domain, "registrantName", "Thandi", "registrantEmail", "not-an-email", "acceptTerms", true))))
-                .isEqualTo(400);
-        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner,
-                Map.of("domain", "taken-" + unique() + ".co.za", "registrantName", "Thandi",
-                        "registrantEmail", "thandi@example.co.za", "acceptTerms", true)))).isEqualTo(409);
+        Map<String, Object> noTerms = new java.util.HashMap<>(request);
+        noTerms.remove("acceptTerms");
+        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, noTerms))).isEqualTo(400);
+        Map<String, Object> noPhone = new java.util.HashMap<>(request);
+        noPhone.put("phone", "");
+        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, noPhone))).isEqualTo(400);
+        Map<String, Object> blankName = new java.util.HashMap<>(request);
+        blankName.put("registrantName", " ");
+        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, blankName))).isEqualTo(400);
+        Map<String, Object> badEmail = new java.util.HashMap<>(request);
+        badEmail.put("registrantEmail", "not-an-email");
+        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, badEmail))).isEqualTo(400);
+        Map<String, Object> unavailable = new java.util.HashMap<>(request);
+        unavailable.put("domain", "taken-" + unique() + ".co.za");
+        assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, unavailable))).isEqualTo(409);
 
-        ResponseEntity<Map> bought = call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, request);
-        assertThat(status(bought)).isEqualTo(200);
-        assertThat(bought.getBody().get("origin")).isEqualTo("PURCHASED");
-        assertThat(bought.getBody().get("status")).isEqualTo("ACTIVE");
-        assertThat(bought.getBody().get("registrantName")).isEqualTo("Thandi Mokoena");
-        assertThat(bought.getBody().get("registrantEmail")).isEqualTo("thandi@example.co.za");
-        assertThat(bought.getBody().get("expiresAt")).isNotNull();
+        // starting a purchase reserves the name and asks for payment. Nothing is registered or routed yet.
+        ResponseEntity<Map> started = call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, request);
+        assertThat(status(started)).isEqualTo(200);
+        assertThat(started.getBody().get("status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(started.getBody().get("amountCents")).isEqualTo(11500);
+        String paymentId = (String) started.getBody().get("paymentId");
+        assertThat(paymentId).isNotBlank();
+        assertThat((String) started.getBody().get("checkoutUrl")).contains(paymentId);
+        assertThat(status(resolve(domain))).isEqualTo(404);
+        // tapping buy again returns the same payment, never a second charge
+        assertThat(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, request).getBody().get("paymentId"))
+                .isEqualTo(paymentId);
+        // the name is reserved while the customer pays
+        assertThat(call(HttpMethod.GET, biz(owner) + "/domains/search?name=" + domain, owner, null)
+                .getBody().get("available")).isEqualTo(false);
 
-        // purchased domains route immediately
+        // a failed payment frees the name again
+        rest.postForEntity("/api/v1/public/payments/test/" + paymentId, Map.of("paid", false), Map.class);
+        assertThat(call(HttpMethod.GET, biz(owner) + "/domains/search?name=" + domain, owner, null)
+                .getBody().get("available")).isEqualTo(true);
+
+        // a second attempt that is paid registers the domain in the customer's name
+        ResponseEntity<Map> second = call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, request);
+        String secondPayment = (String) second.getBody().get("paymentId");
+        assertThat(secondPayment).isNotEqualTo(paymentId);
+        ResponseEntity<Map> paid = rest.postForEntity("/api/v1/public/payments/test/" + secondPayment,
+                Map.of("paid", true), Map.class);
+        assertThat(paid.getBody().get("status")).isEqualTo("PAID");
+
+        Map<String, Object> bought = ((List<Map<String, Object>>) call(HttpMethod.GET, biz(owner) + "/domains", owner,
+                null).getBody().get("items")).get(0);
+        assertThat(bought.get("origin")).isEqualTo("PURCHASED");
+        assertThat(bought.get("status")).isEqualTo("ACTIVE");
+        assertThat(bought.get("registrantName")).isEqualTo("Thandi Mokoena");
+        assertThat(bought.get("registrantEmail")).isEqualTo("thandi@example.co.za");
+        assertThat(bought.get("expiresAt")).isNotNull();
+
+        // paid domains route immediately
         assertThat(status(resolve(domain))).isEqualTo(200);
         assertThat(tls(domain)).isEqualTo(200);
 
-        // buying it again fails, and it no longer shows as available
+        // paying twice does nothing, buying it again fails, and it no longer shows as available
+        rest.postForEntity("/api/v1/public/payments/test/" + secondPayment, Map.of("paid", true), Map.class);
         assertThat(status(call(HttpMethod.POST, biz(owner) + "/domains/buy", owner, request))).isEqualTo(409);
         assertThat(call(HttpMethod.GET, biz(owner) + "/domains/search?name=" + domain, owner, null)
                 .getBody().get("available")).isEqualTo(false);
