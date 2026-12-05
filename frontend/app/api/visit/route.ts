@@ -1,4 +1,5 @@
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+import { API_BASE_URL } from "@/lib/api-base";
+const API = API_BASE_URL;
 
 /**
  * Same-origin relay for the page-view counter. Customer sites run on many host names, so the

@@ -1,4 +1,5 @@
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+import { API_BASE_URL } from "@/lib/api-base";
+const API = API_BASE_URL;
 
 /**
  * Same-origin relay for the website contact form, for the same reason as /api/visit: customer sites run on many

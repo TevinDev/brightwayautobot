@@ -1,6 +1,7 @@
 "use client";
+import { API_BASE_URL } from "@/lib/api-base";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const API = API_BASE_URL;
 
 export class ApiError extends Error {
   constructor(

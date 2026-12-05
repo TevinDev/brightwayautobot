@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { API_BASE_URL } from "@/lib/api-base";
 import {
   getMe,
   getAccessToken,
@@ -26,7 +27,7 @@ import AiLogoSuggest from "@/components/brand/AiLogoSuggest";
 import { pickBusiness } from "@/lib/active-business";
 
 async function saveOnboardingLogoStep(data: Record<string, unknown>) {
-  const base = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+  const base = API_BASE_URL;
   const token = getAccessToken();
   await fetch(`${base}/api/v1/onboarding/step/logo`, {
     method: "PUT",

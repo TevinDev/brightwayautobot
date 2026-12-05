@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { API_BASE_URL } from "@/lib/api-base";
 
 /**
  * Host router. The Brightway app answers on its own hosts; any other host name is a customer
  * website (address.brightwaydigital.co.za or a connected domain) and is rewritten to /site/{address}.
  */
 const BASE = (process.env.PLATFORM_BASE_DOMAIN || "brightwaydigital.co.za").toLowerCase();
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const API = API_BASE_URL;
 const PLATFORM_HOSTS = new Set(
   (process.env.PLATFORM_HOSTS || `localhost,127.0.0.1,${BASE},www.${BASE},app.${BASE}`)
     .split(",")

@@ -1,4 +1,14 @@
-const api = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+// Same clean-up as normaliseApiBase() in lib/api-base.ts: a missing https:// or a trailing slash would otherwise
+// break every API call and leave the backend out of the security policy below.
+function apiBase(raw) {
+  let v = (raw ?? "").trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!v) return "http://localhost:8080";
+  if (!/^https?:\/\//i.test(v)) {
+    v = (/^(localhost|127\.0\.0\.1)(:|$)/i.test(v) ? "http://" : "https://") + v;
+  }
+  return v.replace(/\/+$/, "");
+}
+const api = apiBase(process.env.NEXT_PUBLIC_API_BASE);
 const isProd = process.env.NODE_ENV === "production";
 let apiOrigin = api;
 try {

@@ -5,11 +5,12 @@ import SiteRenderer from "@/components/site/SiteRenderer";
 import VisitBeacon from "@/components/site/VisitBeacon";
 import { loadCatalogue, siteBase } from "@/lib/shop-public";
 import { describe, localBusinessJsonLd, pageTitle, pageUrl, previewImage, requestOrigin } from "@/lib/seo";
+import { API_BASE_URL } from "@/lib/api-base";
 
 // Published websites. Reached through the host router (middleware) for real addresses,
 // and directly at /site/{address} during development.
 
-const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+const API = API_BASE_URL;
 
 type Loaded = { kind: "ok"; site: SiteView } | { kind: "paused" } | { kind: "missing" };
 

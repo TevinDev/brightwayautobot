@@ -1,6 +1,7 @@
+import { API_BASE_URL } from "@/lib/api-base";
 // Public shop types and URLs. Safe to import from server and client components.
 
-export const API = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8080";
+export const API = API_BASE_URL;
 
 export type PublicProduct = {
   id: string;
