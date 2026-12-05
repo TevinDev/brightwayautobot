@@ -14,7 +14,9 @@ const PLATFORM_HOSTS = new Set(
 
 export async function middleware(req: NextRequest) {
   const host = (req.headers.get("host") || "").toLowerCase().split(":")[0];
-  if (PLATFORM_HOSTS.has(host)) {
+  // Vercel's own addresses (production, preview and per-deployment URLs) always serve the Brightway app.
+  // Customer websites are never on *.vercel.app, so this cannot hide a customer site.
+  if (PLATFORM_HOSTS.has(host) || host.endsWith(".vercel.app")) {
     return NextResponse.next();
   }
 
