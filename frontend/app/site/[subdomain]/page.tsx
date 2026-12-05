@@ -51,7 +51,12 @@ export async function generateMetadata({ params }: { params: { subdomain: string
 }
 
 export default async function PublishedSitePage({ params }: { params: { subdomain: string } }) {
-  const loaded = await load(params.subdomain);
+  // If the backend can't be reached (or answers with an error), show the "temporarily unavailable"
+  // page instead of crashing the whole request with a server-side exception.
+  const loaded = await load(params.subdomain).catch((e: unknown) => {
+    console.error(`Could not load site "${params.subdomain}" from ${API}:`, e);
+    return { kind: "paused" } as Loaded;
+  });
   if (loaded.kind === "missing") notFound();
 
   if (loaded.kind === "paused") {
