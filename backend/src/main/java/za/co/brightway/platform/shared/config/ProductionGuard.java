@@ -58,7 +58,10 @@ public class ProductionGuard {
             p.add("COOKIE_SECURE must be true (the site must be served over HTTPS).");
         }
         if (!sec.requireEmailVerification()) {
-            p.add("REQUIRE_EMAIL_VERIFICATION must not be false.");
+            // Allowed on purpose (for example while email delivery is being set up), but never silently.
+            org.slf4j.LoggerFactory.getLogger(ProductionGuard.class).warn("REQUIRE_EMAIL_VERIFICATION=false: new "
+                    + "accounts are NOT asked to confirm their email address, so anyone can sign up with an address "
+                    + "they do not own. Set it back to true once email delivery works.");
         }
         String mailMode = props.mail().mode();
         if (!"smtp".equalsIgnoreCase(mailMode) && !"resend".equalsIgnoreCase(mailMode)) {

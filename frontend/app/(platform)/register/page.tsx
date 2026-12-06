@@ -38,6 +38,8 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Errors>({});
   const [sentTo, setSentTo] = useState<string | null>(null);
+  // True when the team has switched email confirmation off: the account can log in straight away.
+  const [noConfirm, setNoConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [resend, setResend] = useState<{ state: "idle" | "sending" | "sent" | "failed"; message?: string }>({ state: "idle" });
@@ -70,12 +72,13 @@ export default function RegisterPage() {
 
     setBusy(true);
     try {
-      await register({
+      const res = await register({
         ...values,
         email: values.email.trim(),
         whatsappNumber: values.whatsappNumber.trim() || values.phone,
         acceptTerms: accepted,
       });
+      setNoConfirm(res.verificationRequired === "false");
       setSentTo(values.email.trim());
     } catch (err: unknown) {
       const fromServer: Errors = {};
@@ -106,6 +109,16 @@ export default function RegisterPage() {
     } catch (err: unknown) {
       setResend({ state: "failed", message: err instanceof Error && err.message ? err.message : "We couldn't send it again. Please try in a minute." });
     }
+  }
+
+  if (sentTo && noConfirm) {
+    return (
+      <AuthShell title="Your account is ready" subtitle={`You can log in now with ${sentTo} and the password you chose.`}>
+        <Button className="btn-block btn-lg" onClick={() => router.push("/login")}>
+          Log in
+        </Button>
+      </AuthShell>
+    );
   }
 
   if (sentTo) {

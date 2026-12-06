@@ -85,7 +85,8 @@ export async function register(input: {
   whatsappNumber?: string;
   acceptTerms: boolean;
 }) {
-  return api<{ message: string }>("/api/v1/auth/register", {
+  /** verificationRequired is "false" when the team has switched email confirmation off. */
+  return api<{ message: string; email?: string; verificationRequired?: "true" | "false" }>("/api/v1/auth/register", {
     method: "POST",
     body: JSON.stringify(input),
   });

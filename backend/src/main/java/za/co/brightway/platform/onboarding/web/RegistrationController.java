@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import za.co.brightway.platform.identity.domain.User;
 import za.co.brightway.platform.identity.service.IdentityService;
 import za.co.brightway.platform.onboarding.service.OnboardingService;
+import za.co.brightway.platform.shared.config.AppProperties;
 import za.co.brightway.platform.shared.flags.FeatureFlags;
 import za.co.brightway.platform.shared.legal.LegalVersions;
 import za.co.brightway.platform.tenancy.domain.Business;
@@ -27,11 +28,14 @@ public class RegistrationController {
     private final IdentityService identity;
     private final OnboardingService onboarding;
     private final FeatureFlags flags;
+    private final AppProperties props;
 
-    public RegistrationController(IdentityService identity, OnboardingService onboarding, FeatureFlags flags) {
+    public RegistrationController(IdentityService identity, OnboardingService onboarding, FeatureFlags flags,
+                                  AppProperties props) {
         this.identity = identity;
         this.onboarding = onboarding;
         this.flags = flags;
+        this.props = props;
     }
 
     public record RegisterRequest(
@@ -69,8 +73,16 @@ public class RegistrationController {
         User user = identity.register(request.email(), request.phone(), request.fullName(), request.password(),
                 LegalVersions.CURRENT);
         onboarding.createInitialBusiness(user, request.businessName(), category, whatsapp);
+        if (!props.security().requireEmailVerification()) {
+            // Email confirmation is switched off: the first log-in confirms the account (IdentityService.login).
+            return ResponseEntity.ok(Map.of(
+                    "message", "Your account is ready. You can log in now.",
+                    "email", user.getEmail(),
+                    "verificationRequired", "false"));
+        }
         return ResponseEntity.ok(Map.of(
                 "message", "We sent you a confirmation link by email. Tap it to continue.",
-                "email", user.getEmail()));
+                "email", user.getEmail(),
+                "verificationRequired", "true"));
     }
 }
