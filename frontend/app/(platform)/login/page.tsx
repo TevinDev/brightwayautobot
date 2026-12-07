@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, getMe, login } from "@/lib/api";
+import { ApiError, getMe, login, resendVerification } from "@/lib/api";
 import { Alert, AuthShell, Button, Field } from "@/components/ui";
 
 export default function LoginPage() {
@@ -15,10 +15,25 @@ export default function LoginPage() {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set when the account exists but the email isn't confirmed yet: offers a fresh confirmation link.
+  const [unverified, setUnverified] = useState(false);
+  const [resend, setResend] = useState<{ state: "idle" | "sending" | "sent" | "failed"; message?: string }>({ state: "idle" });
+
+  async function onResend() {
+    setResend({ state: "sending" });
+    try {
+      const r = await resendVerification(email.trim());
+      setResend({ state: "sent", message: r.message });
+    } catch (err: unknown) {
+      setResend({ state: "failed", message: err instanceof Error && err.message ? err.message : "We couldn't send it. Please try again in a minute." });
+    }
+  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setUnverified(false);
+    setResend({ state: "idle" });
     setBusy(true);
     try {
       await login(email, password, needCode ? code.replace(/\s/g, "") : undefined);
@@ -37,6 +52,7 @@ export default function LoginPage() {
         setError(null);
       } else {
         if (err instanceof ApiError && err.code === "TOTP_INVALID") setCode("");
+        if (err instanceof ApiError && err.code === "EMAIL_NOT_VERIFIED") setUnverified(true);
         setError(err instanceof Error && err.message ? err.message : "We couldn't log you in. Please try again.");
       }
     } finally {
@@ -46,7 +62,22 @@ export default function LoginPage() {
 
   return (
     <AuthShell title="Welcome back" subtitle="Log in to manage your website.">
-      {error ? <Alert kind="error">{error}</Alert> : null}
+      {error && !(unverified && resend.state === "sent") ? <Alert kind="error">{error}</Alert> : null}
+      {unverified ? (
+        resend.state === "sent" ? (
+          <Alert kind="success">
+            {resend.message} Check your inbox (and spam) for an email from Brightway, tap the link, then log in.
+          </Alert>
+        ) : (
+          <p className="auth-switch">
+            Can&apos;t find the email, or the link expired?{" "}
+            <button type="button" className="link-button" onClick={onResend} disabled={resend.state === "sending"}>
+              {resend.state === "sending" ? "Sending…" : "Send me a new link"}
+            </button>
+            {resend.state === "failed" ? <span className="field-error"> {resend.message}</span> : null}
+          </p>
+        )
+      ) : null}
       <form onSubmit={onSubmit}>
         <Field label="Email address" name="email" id="email" type="email" required autoComplete="email"
           placeholder="you@example.co.za" value={email} onChange={(e) => setEmail(e.target.value)}

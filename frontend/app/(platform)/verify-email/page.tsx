@@ -49,8 +49,12 @@ function VerifyInner() {
         <>
           <Alert kind="error">{message}</Alert>
           <p className="auth-subtitle">
-            The link may have expired. <Link href="/login">Log in</Link> and we can send you a new one.
+            If you already confirmed your email, you can simply log in. If the link expired, log in and tap
+            &quot;Send me a new link&quot;.
           </p>
+          <Link href="/login" className="btn btn-primary btn-lg btn-block">
+            Log in
+          </Link>
         </>
       )}
     </AuthShell>
