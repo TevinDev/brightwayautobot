@@ -15,7 +15,6 @@ import {
 } from "@/lib/api";
 import { pickBusiness } from "@/lib/active-business";
 import { refreshNotifications } from "@/lib/notifications";
-import { supportWhatsappUrl } from "@/lib/contact";
 import { openLiveChat, liveChatConfigured } from "@/components/LiveChat";
 import { STATUS_LABEL, SupportThread, statusTone, when } from "@/components/SupportThread";
 import { Alert, Button, Card, Field, Loading, PageHeader, StatusBadge } from "@/components/ui";
@@ -35,7 +34,6 @@ export default function SupportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
-  const whatsapp = supportWhatsappUrl();
 
   const load = useCallback(async () => {
     const [me, list] = await Promise.all([getMe(), mySupportRequests()]);
@@ -104,12 +102,6 @@ export default function SupportPage() {
             <strong>Live chat</strong>
             <span>Chat to us now, during office hours.</span>
           </button>
-        ) : null}
-        {whatsapp ? (
-          <a className="support-channel" href={whatsapp} target="_blank" rel="noopener noreferrer">
-            <strong>WhatsApp</strong>
-            <span>Send us a message from your phone.</span>
-          </a>
         ) : null}
         <button type="button" className="support-channel" onClick={() => { setShowForm(true); setOpen(null); }}>
           <strong>Support request</strong>

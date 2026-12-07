@@ -1,8 +1,5 @@
 import Link from "next/link";
 import HeroShowcase from "@/components/marketing/HeroShowcase";
-import { supportWhatsappUrl } from "@/lib/contact";
-
-const WHATSAPP_URL = supportWhatsappUrl();
 
 // Keep in sync with the plan wording in the latest backend migration (V15__plan_copy_matches_product.sql).
 const plans = [
@@ -19,6 +16,7 @@ const plans = [
       "A contact form that sends messages to you",
       "Set up so Google can find you",
       "AI help to write your website (3 drafts a month)",
+      "1 website",
     ],
   },
   {
@@ -34,6 +32,7 @@ const plans = [
       "6 designs and every colour scheme",
       "Picture gallery and more sections",
       "AI help to write your website (15 drafts a month)",
+      "Up to 3 websites on your account",
     ],
   },
   {
@@ -46,6 +45,7 @@ const plans = [
       "9 designs, including Premium",
       "See how many people visit",
       "AI help to write your website (30 drafts a month)",
+      "Up to 5 websites on your account",
     ],
   },
   {
@@ -59,6 +59,7 @@ const plans = [
       "Customers pay straight into your bank account",
       "Order management",
       "AI help to write your website (50 drafts a month)",
+      "Up to 10 websites on your account",
     ],
   },
 ];
@@ -171,17 +172,11 @@ export default function Home() {
               <Link href="/register" className="btn btn-primary btn-lg">
                 Create my business website →
               </Link>
-              {WHATSAPP_URL ? (
-                <a href={WHATSAPP_URL} className="btn btn-secondary btn-lg">
-                  Chat to us on WhatsApp
-                </a>
-              ) : null}
             </div>
             <ul className="lp-checks">
               <li>Free for 7 days, no card needed</li>
               <li>Then from R99 per month, VAT included</li>
               <li>Cancel any time</li>
-              {WHATSAPP_URL ? <li>Help on WhatsApp</li> : null}
             </ul>
           </div>
 
@@ -302,11 +297,6 @@ export default function Home() {
             <Link href="/register" className="btn btn-primary btn-lg">
               Start my website
             </Link>
-            {WHATSAPP_URL ? (
-              <a href={WHATSAPP_URL} className="btn btn-lg lp-btn-outline-light">
-                Ask us on WhatsApp
-              </a>
-            ) : null}
           </div>
         </div>
       </section>

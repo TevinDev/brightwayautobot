@@ -107,7 +107,7 @@ public class AdminService {
                 Map.of("reason", why), actor.ip());
         notifyOwner(businessId, "Your website has been paused",
                 "<p>Your website has been paused by the Brightway team.</p><p>Reason: " + HtmlUtils.htmlEscape(why)
-                        + "</p><p>Nothing has been deleted. Please contact us on WhatsApp so we can sort this out.</p>");
+                        + "</p><p>Nothing has been deleted. Please contact us through the Support page so we can sort this out.</p>");
         return Map.of("businessId", businessId, "suspended", true);
     }
 

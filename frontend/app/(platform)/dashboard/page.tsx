@@ -20,7 +20,6 @@ import {
   type SiteView,
 } from "@/lib/api";
 import { pickBusiness, setActiveBusiness } from "@/lib/active-business";
-import { supportWhatsappUrl } from "@/lib/contact";
 import { Alert, Button, Loading, StatusBadge } from "@/components/ui";
 import { Icon, type IconName } from "@/components/icons";
 import ScaledPreview from "@/components/site/ScaledPreview";
@@ -101,7 +100,6 @@ export default function DashboardPage() {
   const [images, setImages] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const whatsapp = supportWhatsappUrl();
 
   useEffect(() => {
     (async () => {
@@ -252,9 +250,9 @@ export default function DashboardPage() {
                     : "Share your link so customers can find you."
                   : "Check how it looks, then publish it so customers can find you."}
             </p>
-            {site.suspended && whatsapp ? (
+            {site.suspended ? (
               <p>
-                <a href={whatsapp}>Message us on WhatsApp</a> and we will help.
+                <Link href="/support">Contact our team</Link> and we will help.
               </p>
             ) : null}
 
@@ -523,18 +521,16 @@ export default function DashboardPage() {
             </section>
           ) : null}
 
-          {whatsapp ? (
-            <section className="panel panel-dark help-card">
-              <span className="help-icon"><Icon name="help" size={22} /></span>
-              <h2 className="panel-title">Need help?</h2>
-              <p className="panel-text">Our team is on WhatsApp whenever you get stuck. No question is too small.</p>
-              <div className="panel-actions">
-                <a className="btn btn-primary" href={whatsapp}>
-                  Chat to us on WhatsApp
-                </a>
-              </div>
-            </section>
-          ) : null}
+          <section className="panel panel-dark help-card">
+            <span className="help-icon"><Icon name="help" size={22} /></span>
+            <h2 className="panel-title">Need help?</h2>
+            <p className="panel-text">Our team is here whenever you get stuck. No question is too small.</p>
+            <div className="panel-actions">
+              <Link className="btn btn-primary" href="/support">
+                Get help
+              </Link>
+            </div>
+          </section>
         </div>
       </div>
     </div>

@@ -44,7 +44,7 @@ public class OnboardingService {
         int owned = businesses.findByOwnerUserId(userId).size();
         if (owned >= maxWebsites) {
             return new AddWebsite(false, "You've reached the limit of " + maxWebsites + " websites on one account. "
-                    + "Please contact us on WhatsApp if you need more.", owned, maxWebsites);
+                    + "Please contact us through the Support page if you need more.", owned, maxWebsites);
         }
         if (!accountPlans.hasPaidPlan(userId)) {
             return new AddWebsite(false, "You can add more websites once you've paid for a plan on your first "

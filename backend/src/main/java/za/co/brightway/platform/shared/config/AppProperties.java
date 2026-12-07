@@ -29,9 +29,8 @@ public record AppProperties(Security security, Mail mail, RateLimit rateLimit, P
                            @DefaultValue("true") boolean staffTwoFactor) {
     }
 
-    /** supportWhatsapp: digits only, with country code (for example 27821234567). Empty hides the WhatsApp link. */
     public record Mail(String from, String mode, String baseUrl,
-                       @DefaultValue("") String supportEmail, @DefaultValue("") String supportWhatsapp) {
+                       @DefaultValue("") String supportEmail) {
     }
 
     public record RateLimit(int authPerMinute, @DefaultValue("60") int publicPerMinute) {

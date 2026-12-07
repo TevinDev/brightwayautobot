@@ -63,7 +63,7 @@ class ShopNotifications {
         send(to, "Your shop bank details changed",
                 "<p>" + what + "</p><p>Business: " + esc(businessName) + "</p>"
                         + "<p>If this wasn't you, log in, change your password and check your bank details straight away, "
-                        + "then message us on WhatsApp.</p>");
+                        + "then contact us through the Support page.</p>");
     }
 
     private String itemsTable(List<OrderItem> items, ShopOrder order) {

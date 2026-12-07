@@ -165,7 +165,7 @@ const AUTH_POINTS: { icon: ReactNode; title: string; text: string }[] = [
     ),
   },
   {
-    title: "Help on WhatsApp whenever you need it",
+    title: "Friendly help whenever you need it",
     text: "Real people, in plain language.",
     icon: (
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a8.5 8.5 0 01-12.6 7.4L3 21l1.7-5.2A8.5 8.5 0 1121 12z" /></svg>

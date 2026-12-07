@@ -54,7 +54,7 @@ function Profile({ account, onChange }: { account: Account; onChange: (a: Accoun
   const [phone, setPhone] = useState(account.phone ?? "");
   const a = useAction();
   return (
-    <Section title="Your details" text="How we greet you and where we can call or WhatsApp you.">
+    <Section title="Your details" text="How we greet you and where we can call you.">
       <form
         className="form-stack"
         onSubmit={(e: FormEvent) => {

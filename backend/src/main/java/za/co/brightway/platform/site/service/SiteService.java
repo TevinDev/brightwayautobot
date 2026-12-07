@@ -391,7 +391,7 @@ public class SiteService {
         }
         if (website.isSuspended()) {
             throw ApiException.conflict("SITE_SUSPENDED",
-                    "Your website is paused. Please contact us on WhatsApp and we will help.");
+                    "Your website is paused. Please contact us through the Support page and we will help.");
         }
         int next = publishedVersions.findFirstByWebsiteIdOrderByVersionDesc(website.getId())
                 .map(v -> v.getVersion() + 1)

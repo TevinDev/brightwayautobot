@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { getMe, getNotifications, logout, type Notifications } from "@/lib/api";
 import { pickBusiness, setActiveBusiness } from "@/lib/active-business";
-import { supportWhatsappUrl } from "@/lib/contact";
 import { NOTIFICATIONS_EVENT } from "@/lib/notifications";
 import LiveChat from "@/components/LiveChat";
 import { ThemeToggle } from "@/components/ThemeProvider";
@@ -298,7 +297,6 @@ export function SiteFooter() {
   const path = usePathname() || "/";
   const area = areaFor(path);
   const year = new Date().getFullYear();
-  const whatsapp = supportWhatsappUrl();
 
   if (area !== "marketing") {
     return (
@@ -306,7 +304,6 @@ export function SiteFooter() {
         <span>© {year} Brightway Digital</span>
         <span>
           <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
-          {whatsapp ? <> · <a href={whatsapp}>Help on WhatsApp</a></> : null}
         </span>
       </footer>
     );

@@ -419,7 +419,7 @@ public class DomainService {
         Domain d = requireDomain(businessId, domainId);
         if (Domain.REGISTERING.equals(d.getStatus())) {
             throw ApiException.conflict("PAID_REGISTERING",
-                    "You have paid for this domain and we are setting it up. Please message us on WhatsApp if you need to cancel.");
+                    "You have paid for this domain and we are setting it up. Please contact us through the Support page if you need to cancel.");
         }
         boolean wasLive = Domain.ACTIVE.equals(d.getStatus());
         d.markRemoved();
@@ -559,7 +559,7 @@ public class DomainService {
             m.put("records", records);
             if (apex && apexIp.isEmpty()) {
                 m.put("note", "Some providers don't allow the second detail on a main domain. If yours doesn't, "
-                        + "connect www." + d.getDomain() + " instead, or message us on WhatsApp and we will help.");
+                        + "connect www." + d.getDomain() + " instead, or contact us through the Support page and we will help.");
             }
         }
         return m;

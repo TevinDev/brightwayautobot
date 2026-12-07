@@ -160,7 +160,7 @@ export default function RegisterPage() {
             type="tel"
             required
             autoComplete="tel"
-            help="We use this for account recovery and WhatsApp support."
+            help="We use this for account recovery and if we need to help you."
             placeholder="072 123 4567"
             error={errors.phone}
           />

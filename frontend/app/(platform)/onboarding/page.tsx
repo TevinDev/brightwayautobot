@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, getMe } from "@/lib/api";
+import { api, getBusinessDetails, getMe, type BusinessDetails } from "@/lib/api";
 import { pickBusiness } from "@/lib/active-business";
 import { Alert, Button, Card, Field, PageHeader, Stepper } from "@/components/ui";
 
@@ -27,11 +27,15 @@ export default function OnboardingPage() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What the business already has (from sign-up). Prefills the form so saving never wipes it.
+  const [details, setDetails] = useState<BusinessDetails | null>(null);
 
   useEffect(() => {
     getMe().then((me) => {
       setCurrent(me.onboarding.currentStep);
-      setBusinessId(pickBusiness(me.businesses)?.id ?? null);
+      const id = pickBusiness(me.businesses)?.id ?? null;
+      setBusinessId(id);
+      if (id) getBusinessDetails(id).then(setDetails).catch(() => {});
     }).catch(() => router.push("/login"));
     api<{ savedSteps: Record<string, Record<string, string>> }>("/api/v1/onboarding/state")
       .then((s) => setSaved(s.savedSteps || {}))
@@ -42,10 +46,12 @@ export default function OnboardingPage() {
     e.preventDefault();
     setError(null);
     const form = new FormData(e.currentTarget);
+    const whatsapp = String(form.get("whatsappNumber") || "").trim();
     const payload = {
-      description: String(form.get("description")),
-      areaServed: String(form.get("areaServed")),
-      whatsappNumber: String(form.get("whatsappNumber")),
+      description: String(form.get("description") || ""),
+      areaServed: String(form.get("areaServed") || ""),
+      // Left empty means "keep the number I gave at sign-up". A blank value would remove the WhatsApp button.
+      whatsappNumber: whatsapp || undefined,
     };
     try {
       if (businessId) {
@@ -84,19 +90,20 @@ export default function OnboardingPage() {
           <p style={{ color: "var(--ink-soft)" }}>
             The more we know, the better we can fill in your website for you. You can always change this later.
           </p>
-          <form onSubmit={saveBusinessDetails}>
+          {/* key: re-create the fields once saved details arrive, so their default values show */}
+          <form onSubmit={saveBusinessDetails} key={details ? "loaded" : "loading"}>
             <Field
               label="Describe what you do"
               name="description"
               id="description"
-              defaultValue={saved["business_details"]?.description || ""}
+              defaultValue={saved["business_details"]?.description || details?.description || ""}
               placeholder="e.g. Family salon — braids, cuts and treatments in Soweto"
             />
             <Field
               label="Where do you work? (area)"
               name="areaServed"
               id="areaServed"
-              defaultValue={saved["business_details"]?.areaServed || ""}
+              defaultValue={saved["business_details"]?.areaServed || details?.areaServed || ""}
               placeholder="e.g. Soweto, Johannesburg"
               help="Customers will see this on your website."
             />
@@ -105,8 +112,9 @@ export default function OnboardingPage() {
               name="whatsappNumber"
               id="whatsappNumber"
               type="tel"
-              defaultValue={saved["business_details"]?.whatsappNumber || ""}
+              defaultValue={details?.whatsappNumber || saved["business_details"]?.whatsappNumber || ""}
               placeholder="072 123 4567"
+              help="We put a WhatsApp button on your website so customers can message you."
             />
             <Button type="submit" className="btn-lg btn-block">
               Save and continue
@@ -149,10 +157,12 @@ export default function OnboardingPage() {
         <Card>
           <h2>Choose your plan</h2>
           <p>Try any plan free for 7 days. No card needed. Your website is saved and ready.</p>
-          <Button onClick={() => router.push("/billing")}>See plans and start my free trial</Button>
-          <Button className="btn-secondary" onClick={() => router.push("/dashboard")}>
-            Back to my dashboard
-          </Button>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            <Button className="btn-lg" onClick={() => router.push("/billing")}>See plans and start my free trial</Button>
+            <Button variant="secondary" className="btn-lg" onClick={() => router.push("/dashboard")}>
+              Back to my dashboard
+            </Button>
+          </div>
         </Card>
       )}
 

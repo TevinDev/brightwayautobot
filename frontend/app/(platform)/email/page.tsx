@@ -47,10 +47,6 @@ function RecordRow({ r }: { r: EmailRecord }) {
   );
 }
 
-function whatsappLink(domain: string, provider: string) {
-  const text = `Hi, please add the email records for ${provider} on my domain ${domain}.`;
-  return `https://wa.me/27000000000?text=${encodeURIComponent(text)}`;
-}
 
 export default function EmailPage() {
   const router = useRouter();
@@ -227,17 +223,9 @@ export default function EmailPage() {
                   ) : null}
                   <p>
                     Stuck, or your domain is managed by us?{" "}
-                    {domains.slice(0, 3).map((d) => (
-                      <a
-                        key={d.id}
-                        className="btn btn-ghost"
-                        href={whatsappLink(d.domain, p.name)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Ask us to set it up for {d.domain}
-                      </a>
-                    ))}
+                    <a className="btn btn-ghost" href="/support">
+                      Ask us to set it up for you
+                    </a>
                   </p>
                 </div>
               ) : null}

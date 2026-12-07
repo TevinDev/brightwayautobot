@@ -84,8 +84,8 @@ public class SupportService {
         }
         if (requests.countByUserIdAndCreatedAtAfter(userId, Instant.now().minus(Duration.ofDays(1))) >= MAX_PER_DAY
                 || requests.countByUserIdAndStatusNot(userId, SupportRequest.RESOLVED) >= MAX_UNRESOLVED) {
-            throw ApiException.tooManyRequests("You have a lot of open requests. Please add to an existing one, "
-                    + "or message us on WhatsApp.");
+            throw ApiException.tooManyRequests("You have a lot of open requests. Please add to an existing one "
+                    + "and we will get back to you.");
         }
         SupportRequest request = requests.save(new SupportRequest(business.getId(), userId, cleanSubject));
         messages.save(new SupportMessage(request.getId(), userId, false, cleanMessage));

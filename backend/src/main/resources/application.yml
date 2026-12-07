@@ -56,9 +56,8 @@ brightway:
     resend:
       api-key: ${RESEND_API_KEY:}
     base-url: ${APP_BASE_URL:http://localhost:3000}
-    # Where customers can reach you. support-whatsapp: digits with country code, e.g. 27821234567.
+    # Where customers can reach you.
     support-email: ${SUPPORT_EMAIL:}
-    support-whatsapp: ${SUPPORT_WHATSAPP:}
   rate-limit:
     auth-per-minute: 10
     public-per-minute: 60

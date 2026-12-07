@@ -11,8 +11,11 @@ import {
   fetchAssetObjectUrl,
   getBusinessDetails,
   getMe,
+  getBilling,
+  getPlans,
   getWebsite,
   listTemplatePreviews,
+  startTrial,
   moveSection,
   publishWebsite,
   saveSection,
@@ -23,6 +26,7 @@ import {
   type TemplatePreview,
 } from "@/lib/api";
 import { pickBusiness } from "@/lib/active-business";
+import { readPlanChoice } from "@/lib/plan-choice";
 import SiteRenderer from "@/components/site/SiteRenderer";
 import TemplateChooser from "@/components/site/TemplateChooser";
 import SectionEditor, { SECTION_LABELS } from "@/components/editor/SectionEditor";
@@ -84,6 +88,8 @@ export default function WebsiteEditorPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
+  // Set when publishing was refused because there is no plan yet: offers the free trial right here.
+  const [planOffer, setPlanOffer] = useState<{ trialAvailable: boolean; trialDays: number; code: string; name: string } | null>(null);
   const [changingLook, setChangingLook] = useState(false);
 
   const [drafts, setDrafts] = useState<Record<string, Record<string, unknown>>>({});
@@ -309,12 +315,60 @@ export default function WebsiteEditorPage() {
         return;
       }
       await publishWebsite(businessId);
-      setSite(await getWebsite(businessId));
-      setConfirmPublish(false);
-      setNotice("Your website is live! Share the link with your customers.");
-      await api("/api/v1/onboarding/step/edit", { method: "PUT", body: JSON.stringify({ published: true }) }).catch(() => {});
+      await afterPublish();
     } catch (e) {
+      if (e instanceof ApiError && e.code === "PLAN_REQUIRED") {
+        await offerPlan();
+        return;
+      }
       setError(e instanceof Error ? e.message : "We couldn't publish your website.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function afterPublish() {
+    if (!businessId) return;
+    setSite(await getWebsite(businessId));
+    setConfirmPublish(false);
+    setPlanOffer(null);
+    setNotice("Your website is live! Share the link with your customers.");
+    await api("/api/v1/onboarding/step/edit", { method: "PUT", body: JSON.stringify({ published: true }) }).catch(() => {});
+  }
+
+  /**
+   * Publishing needs a plan. Instead of a dead-end error, suggest the plan they picked on the pricing page,
+   * never one below the plan their chosen look needs, and fall back to the most popular plan.
+   */
+  async function offerPlan() {
+    if (!businessId) return;
+    try {
+      const [billing, catalogue] = await Promise.all([getBilling(businessId), getPlans()]);
+      const available = catalogue.plans.filter((p) => p.available);
+      const needed = available.find((p) => p.name.toLowerCase() === site?.design?.requiredPlan?.toLowerCase());
+      const picked = available.find((p) => p.code === readPlanChoice());
+      const plan =
+        (picked && (!needed || picked.priceCents >= needed.priceCents) ? picked : undefined) ??
+        needed ??
+        available.find((p) => p.code === "BUSINESS") ??
+        available[0];
+      if (!plan) throw new Error("no plan");
+      setPlanOffer({ trialAvailable: billing.trialAvailable, trialDays: catalogue.trialDays, code: plan.code, name: plan.name });
+    } catch {
+      setError("Choose a plan to put your website online.");
+    }
+  }
+
+  async function trialAndPublish() {
+    if (!businessId || !planOffer) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await startTrial(businessId, planOffer.code);
+      await publishWebsite(businessId);
+      await afterPublish();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "We couldn't start your free trial.");
     } finally {
       setBusy(false);
     }
@@ -457,7 +511,34 @@ export default function WebsiteEditorPage() {
         </Alert>
       ) : null}
 
-      {confirmPublish ? (
+      {confirmPublish && planOffer ? (
+        <section className="publish-confirm" aria-labelledby="publish-title">
+          <span className="publish-icon"><Icon name="website" size={22} /></span>
+          <div className="publish-text">
+            <h2 id="publish-title">
+              {planOffer.trialAvailable ? `Go live free for ${planOffer.trialDays} days` : "Choose a plan to go live"}
+            </h2>
+            <p>
+              {planOffer.trialAvailable
+                ? `Your website is ready. Start a free trial of the ${planOffer.name} plan and it goes live at ${address} straight away. No card needed. You can change plan any time.`
+                : `Your website is ready. Choose a plan and it goes live at ${address}.`}
+            </p>
+          </div>
+          <div className="publish-actions">
+            {planOffer.trialAvailable ? (
+              <>
+                <Link className="btn btn-secondary" href="/billing">Compare plans</Link>
+                <Button onClick={trialAndPublish} disabled={busy}>{busy ? "Going live…" : "Start free trial and publish"}</Button>
+              </>
+            ) : (
+              <>
+                <Button variant="secondary" onClick={() => { setConfirmPublish(false); setPlanOffer(null); }}>Not yet</Button>
+                <Link className="btn btn-primary" href="/billing">Choose a plan</Link>
+              </>
+            )}
+          </div>
+        </section>
+      ) : confirmPublish ? (
         <section className="publish-confirm" aria-labelledby="publish-title">
           <span className="publish-icon"><Icon name="website" size={22} /></span>
           <div className="publish-text">

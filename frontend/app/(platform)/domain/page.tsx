@@ -335,7 +335,7 @@ export default function DomainPage() {
             <>
               <p>
                 Log in where you bought your domain and add these details. This can take a few hours to start working.
-                Stuck? <a href="https://wa.me/27000000000">Message us on WhatsApp</a> and we will do it with you.
+                Stuck? <a href="/support">Contact our team</a> and we will do it with you.
               </p>
               {d.records.map((r) => (
                 <RecordRow key={r.type} r={r} />
