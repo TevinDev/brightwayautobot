@@ -534,11 +534,13 @@ export async function searchDomain(businessId: string, name: string) {
   );
 }
 
-export type DomainSuggestion = { domain: string; available: boolean; priceCents: number };
+/** AVAILABLE can be bought; TAKEN belongs to someone; NOT_SOLD is an extension we can't sell; UNKNOWN = no answer. */
+export type DomainStatus = "AVAILABLE" | "TAKEN" | "NOT_SOLD" | "UNKNOWN";
+export type DomainSuggestion = { domain: string; available: boolean; priceCents: number; status: DomainStatus };
 
 /** Checks one name across the popular extensions ("mybusiness" gives mybusiness.co.za, .com, ...). */
 export async function suggestDomains(businessId: string, name: string) {
-  return api<{ name: string; currency: string; testMode: boolean; results: DomainSuggestion[] }>(
+  return api<{ name: string; exact: string; currency: string; testMode: boolean; results: DomainSuggestion[] }>(
     `/api/v1/businesses/${businessId}/domains/suggest?name=${encodeURIComponent(name)}`,
   );
 }

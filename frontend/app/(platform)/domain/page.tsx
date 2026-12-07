@@ -53,6 +53,43 @@ function RecordRow({ r }: { r: { purpose: string; type: string; name: string; va
   );
 }
 
+/** The name the customer typed: free to buy, or clearly taken with the reason. */
+function ExactResult({ result, selected, onPick }: { result: DomainSuggestion; selected: boolean; onPick: () => void }) {
+  const dot = result.domain.indexOf(".");
+  const name = (
+    <span className="domain-name">
+      {result.domain.slice(0, dot)}
+      <strong>{result.domain.slice(dot)}</strong>
+    </span>
+  );
+  if (result.status === "AVAILABLE") {
+    return (
+      <button type="button" className={`domain-card domain-exact${selected ? " selected" : ""}`} onClick={onPick}>
+        <span className="domain-exact-text">
+          {name}
+          <small>Great news, this name is free.</small>
+        </span>
+        <span className="domain-price">{money(result.priceCents)}</span>
+      </button>
+    );
+  }
+  const why =
+    result.status === "TAKEN"
+      ? "Someone already owns this name. Choose one of the free names below."
+      : result.status === "NOT_SOLD"
+        ? `We don't sell ${result.domain.slice(dot)} names yet. Here are names we can register for you.`
+        : "We couldn't check this name just now. The free names below are ready to buy.";
+  return (
+    <div className="domain-card domain-exact taken" role="status">
+      <span className="domain-exact-text">
+        {name}
+        <small>{why}</small>
+      </span>
+      <span className="domain-price">{result.status === "TAKEN" ? "Taken" : result.status === "NOT_SOLD" ? "Not sold" : "Unknown"}</span>
+    </div>
+  );
+}
+
 export default function DomainPage() {
   const router = useRouter();
   const [businessId, setBusinessId] = useState<string | null>(null);
@@ -66,6 +103,7 @@ export default function DomainPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState<{ domain: string; available: boolean; priceCents: number } | null>(null);
   const [suggestions, setSuggestions] = useState<DomainSuggestion[] | null>(null);
+  const [exact, setExact] = useState<DomainSuggestion | null>(null);
   const [transfer, setTransfer] = useState<{ domain: string; amountCents: number; bankDetails: BankDetails } | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -127,9 +165,13 @@ export default function DomainPage() {
     setError(null);
     setSearch(null);
     try {
-      setSuggestions((await suggestDomains(businessId, name)).results);
+      const res = await suggestDomains(businessId, name);
+      setExact(res.results.find((r) => r.domain === res.exact) ?? null);
+      // Only names that can be bought are offered. The exact name is shown on its own above them.
+      setSuggestions(res.results.filter((r) => r.domain !== res.exact && r.status === "AVAILABLE"));
     } catch (err) {
       setSuggestions(null);
+      setExact(null);
       setError(err instanceof Error ? err.message : "We couldn't check that domain.");
     } finally {
       setBusy(false);
@@ -361,8 +403,15 @@ export default function DomainPage() {
             <Field label="Type the name you want" name="domain" id="buy-domain" placeholder="mybusiness" required />
             <Button type="submit" variant="secondary" disabled={busy}>{busy ? "Searching…" : "Search"}</Button>
           </form>
-          {suggestions && suggestions.length === 0 ? (
-            <Alert kind="error">We couldn&apos;t find any options for that name. Try another.</Alert>
+          {exact ? <ExactResult result={exact} selected={search?.domain === exact.domain} onPick={() =>
+            setSearch({ domain: exact.domain, available: true, priceCents: exact.priceCents })} /> : null}
+          {suggestions && suggestions.length === 0 && exact?.status !== "AVAILABLE" ? (
+            <Alert kind="info">We couldn&apos;t find a free name close to this one. Try a different word or add your town, for example capetownsalon.</Alert>
+          ) : null}
+          {suggestions && suggestions.length > 0 ? (
+            <h4 className="domain-subhead">
+              {exact?.status === "AVAILABLE" ? "Also available" : "These are available"}
+            </h4>
           ) : null}
           {suggestions && suggestions.length > 0 ? (
             <div className="domain-grid" role="list">
@@ -414,10 +463,10 @@ export default function DomainPage() {
                 <span>This domain will be registered in my name (or my company&apos;s name).</span>
               </label>
               <Button type="submit" disabled={busy}>{busy ? "Working…" : `Pay ${money(search.priceCents)} and get ${search.domain}`}</Button>{" "}
-              <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSearch(null); setSuggestions(null); }}>Cancel</Button>
+              <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSearch(null); setSuggestions(null); setExact(null); }}>Cancel</Button>
             </form>
           ) : null}
-          {!search ? <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSuggestions(null); }}>Cancel</Button> : null}
+          {!search ? <Button type="button" variant="ghost" onClick={() => { setMode("none"); setSuggestions(null); setExact(null); }}>Cancel</Button> : null}
         </Card>
       ) : null}
     </div>

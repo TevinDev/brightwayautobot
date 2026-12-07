@@ -114,8 +114,12 @@ public class DomainService {
 
     /**
      * "Find your domain": checks one name across the popular extensions and returns a price for each.
-     * Accepts a bare name ("mybusiness") or a full one ("mybusiness.com"). A typed extension is listed first.
-     * Extensions the registrar does not sell to us are left out.
+     * Accepts a bare name ("mybusiness") or a full one ("mybusiness.com").
+     *
+     * <p>The name the customer typed always comes back first with {@code exact=true}, even when it is taken, so
+     * the page can say "that one is taken". When it is taken, a few close variations on the same extension are
+     * checked too (for example getmybusiness.co.za), so there is always something to choose. Every result has a
+     * {@code status}: AVAILABLE, TAKEN, or UNKNOWN when the registrar could not answer for it.
      */
     public Map<String, Object> suggest(UUID businessId, String input) {
         tenantAccess.requireBusiness(businessId, false);
@@ -127,25 +131,80 @@ public class DomainService {
             throw ApiException.badRequest("INVALID_DOMAIN",
                     "Please use only letters, numbers and dashes, for example mybusiness.");
         }
-        List<String> tlds = new ArrayList<>();
-        if (TLD.matcher(typedTld).matches()) {
-            tlds.add(typedTld);
-        }
+        String mainTld = TLD.matcher(typedTld).matches() ? typedTld : SUGGESTED_TLDS.get(0);
+        String exact = label + "." + mainTld;
+        String base = props.publishing().baseDomain();
+
+        // First pass: the exact name plus the same name on the other extensions.
+        List<String> names = new ArrayList<>();
+        names.add(exact);
         for (String tld : SUGGESTED_TLDS) {
-            if (!tlds.contains(tld)) {
-                tlds.add(tld);
+            String n = label + "." + tld;
+            if (!names.contains(n)) {
+                names.add(n);
             }
         }
-        String base = props.publishing().baseDomain();
-        List<String> names = tlds.stream().map(t -> label + "." + t)
-                .filter(n -> DomainNames.isValid(n) && !DomainNames.isPlatformDomain(n, base)).toList();
+        List<Map<String, Object>> results = new ArrayList<>(check(names, base));
+        Map<String, Object> exactResult = results.get(0);
 
+        // The exact name is taken: also try a few variations on the extension the customer wanted.
+        if ("TAKEN".equals(exactResult.get("status"))) {
+            List<String> variations = new ArrayList<>();
+            for (String v : variations(label)) {
+                String n = v + "." + mainTld;
+                if (!names.contains(n) && !variations.contains(n)) {
+                    variations.add(n);
+                }
+            }
+            results.addAll(check(variations, base));
+        }
+
+        boolean registrarDown = results.stream().allMatch(r -> "UNKNOWN".equals(r.get("status")));
+        if (registrarDown) {
+            throw new ApiException(503, "DOMAIN_SEARCH_UNAVAILABLE",
+                    "We couldn't check domain names right now. Please try again in a minute.");
+        }
+        // Extensions the registrar does not sell to us are left out, except the exact name the customer typed.
+        results.removeIf(r -> r != exactResult && Boolean.TRUE.equals(r.get("notSold")));
+        if (Boolean.TRUE.equals(exactResult.get("notSold"))) {
+            exactResult.put("status", "NOT_SOLD"); // "We don't sell .xyz names", not "taken"
+        }
+        String currency = "ZAR";
+        for (Map<String, Object> r : results) {
+            r.remove("notSold");
+            Object c = r.remove("currency");
+            if (c != null) {
+                currency = (String) c;
+            }
+        }
+        return map("name", label, "exact", exact, "currency", currency, "testMode", registrar.isTestMode(),
+                "results", results);
+    }
+
+    /** Close variations of a name, best first: "acme" gives getacme, acmesa, theacme, acmeonline, myacme. */
+    static List<String> variations(String label) {
+        List<String> out = new ArrayList<>();
+        for (String v : List.of("get" + label, label + "sa", "the" + label, label + "online", "my" + label,
+                label + "za", label + "hq")) {
+            if (v.length() <= 63 && LABEL.matcher(v).matches()) {
+                out.add(v);
+            }
+        }
+        return out;
+    }
+
+    /** Asks the registrar about every name at the same time. Failures become UNKNOWN instead of disappearing. */
+    private List<Map<String, Object>> check(List<String> names, String base) {
         // Registrar calls are slow network requests, so they run side by side. No database work happens in them.
         List<CompletableFuture<RegistrarPort.Availability>> checks = names.stream()
-                .map(n -> CompletableFuture.supplyAsync(() -> registrar.check(n), SEARCH_POOL)).toList();
-        List<Map<String, Object>> results = new ArrayList<>();
-        String currency = "ZAR";
+                .map(n -> DomainNames.isValid(n) && !DomainNames.isPlatformDomain(n, base)
+                        ? CompletableFuture.supplyAsync(() -> registrar.check(n), SEARCH_POOL)
+                        : CompletableFuture.<RegistrarPort.Availability>completedFuture(null))
+                .toList();
+        List<Map<String, Object>> out = new ArrayList<>();
         for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i);
+            Map<String, Object> r = map("domain", name);
             RegistrarPort.Availability a;
             try {
                 a = checks.get(i).get(25, TimeUnit.SECONDS);
@@ -153,18 +212,33 @@ public class DomainService {
                 Thread.currentThread().interrupt();
                 throw ApiException.badRequest("SEARCH_INTERRUPTED", "The search was interrupted. Please try again.");
             } catch (ExecutionException | TimeoutException e) {
-                log.warn("Availability check failed for {}: {}", names.get(i), e.getMessage());
+                log.warn("Availability check failed for {}: {}", name, e.getMessage());
+                r.put("status", "UNKNOWN");
+                r.put("available", false);
+                r.put("priceCents", 0L);
+                out.add(r);
                 continue;
             }
-            if (!a.available() && a.priceCents() == 0) {
-                continue; // an extension the registrar does not sell to us
+            if (a == null) {
+                // Brightway's own domain, or a name no registry accepts: always taken.
+                r.put("status", "TAKEN");
+                r.put("available", false);
+                r.put("priceCents", 0L);
+                out.add(r);
+                continue;
             }
-            boolean takenHere = domains.findByDomainAndStatusNot(names.get(i), Domain.REMOVED).isPresent();
-            currency = a.currency();
-            results.add(map("domain", names.get(i), "available", a.available() && !takenHere,
-                    "priceCents", retail(a.priceCents())));
+            boolean takenHere = domains.findByDomainAndStatusNot(name, Domain.REMOVED).isPresent();
+            boolean available = a.available() && !takenHere;
+            r.put("status", available ? "AVAILABLE" : "TAKEN");
+            r.put("available", available);
+            r.put("priceCents", retail(a.priceCents()));
+            r.put("currency", a.currency());
+            if (!a.available() && a.priceCents() == 0) {
+                r.put("notSold", true); // an extension the registrar does not sell to us
+            }
+            out.add(r);
         }
-        return map("name", label, "currency", currency, "testMode", registrar.isTestMode(), "results", results);
+        return out;
     }
 
     @Transactional

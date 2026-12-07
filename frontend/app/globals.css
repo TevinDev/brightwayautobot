@@ -981,11 +981,13 @@ html { scroll-behavior: smooth; }
 /* Find your domain: one name across many extensions */
 .domain-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 16px 0; }
 .domain-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; padding: 10px 14px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); cursor: pointer; text-align: left; }
-.domain-card:hover:not(:disabled) { border-color: var(--brand); }
+button.domain-card:hover:not(:disabled) { border-color: var(--brand); }
 .domain-card.selected { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-light); }
 .domain-card.taken { opacity: .55; cursor: not-allowed; }
 .domain-card.taken .domain-name { text-decoration: line-through; }
-.domain-name { overflow-wrap: anywhere; }
+.domain-name { min-width: 0; overflow-wrap: break-word; }
+/* Long names may wrap, but never inside the extension (".co.za" stays together). */
+.domain-name strong { white-space: nowrap; }
 .domain-price { flex: none; font-size: .85rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--brand-light); color: var(--brand-ink); }
 .domain-card.taken .domain-price { background: var(--bg); color: var(--ink-soft); }
 
@@ -1680,3 +1682,13 @@ html { scroll-behavior: smooth; }
   .menu-toggle { padding: 0 10px; }
   .site-header-app .biz-switch select { max-width: 36vw; }
 }
+
+/* The name the customer typed, shown on its own above the other options */
+.domain-exact { width: 100%; margin: 16px 0 4px; padding: 14px 16px; min-height: 64px; cursor: default; }
+button.domain-exact { cursor: pointer; }
+.domain-exact .domain-name { font-size: 1.1rem; }
+.domain-exact-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.domain-exact-text small { color: var(--ink-soft); font-size: .88rem; }
+.domain-card.taken.domain-exact { opacity: 1; }
+.domain-card.taken.domain-exact .domain-name { text-decoration: line-through; text-decoration-color: var(--ink-soft); }
+.domain-subhead { margin: 18px 0 0; font-size: .95rem; color: var(--ink-soft); font-weight: 700; }
